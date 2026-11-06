@@ -1,0 +1,134 @@
+import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
+import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import type { GrpcFailure } from '../wire/status.ts';
+import type { GrpcStream } from '../wire/stream.ts';
+
+/** A call as the server sees it, whatever the library. */
+export interface GrpcInbound {
+  /** The request of a unary or server-streaming method, decoded with its input schema. */
+  readonly message?: Message;
+  /** The requests of a client-streaming or bidi method, as they come; ends when the client ends. */
+  readonly messages?: AsyncIterable<Message>;
+  /** Text metadata, keys in lower case; binary (`-bin`) entries are left out. */
+  readonly metadata: Readonly<Record<string, string>>;
+  /** The client's address, when the library knows it. */
+  readonly peer?: string;
+  /** When the client stops waiting, if it gave a deadline. */
+  readonly deadline?: Date;
+  /** Aborted when the client cancels or the deadline passes. */
+  readonly signal: AbortSignal;
+}
+
+/**
+ * What the server answers a call with: the answer of a unary or client-streaming method, the
+ * messages of a server-streaming or bidi one (written as they come; `failure` ends the call with
+ * an error after them), or the failure.
+ */
+export type GrpcOutcome =
+  | { readonly ok: true; readonly message: Message }
+  | { readonly ok: true; readonly stream: GrpcStream }
+  | { readonly ok: false; readonly failure: GrpcFailure };
+
+/** A service as a provider serves it: its methods that have a handler, and how to answer. */
+export interface GrpcServiceRoute {
+  readonly service: DescService;
+  /** The methods to serve; the others are answered `UNIMPLEMENTED` by the library. */
+  readonly methods: readonly DescMethod[];
+  /** Answers a call; never throws. */
+  handle(method: DescMethod, call: GrpcInbound): Promise<GrpcOutcome>;
+}
+
+/** Where the server listens once it started. */
+export interface GrpcAddress {
+  readonly host: string;
+  readonly port: number;
+}
+
+/** Leyyo options of every gRPC server (`.grpc(...)`). */
+export interface GrpcServerOptions {
+  /** 50051 by default; 0 picks a free port. */
+  readonly port?: number;
+  /** `0.0.0.0` by default. */
+  readonly host?: string;
+  /** The largest request; 4 MB by default. A larger one is answered `RESOURCE_EXHAUSTED`. */
+  readonly maxReceiveMessageBytes?: number;
+  /** The largest answer; 4 MB by default. */
+  readonly maxSendMessageBytes?: number;
+  /** How long closing waits for the running calls before it cuts them; 10 000 by default. */
+  readonly drainTimeoutMs?: number;
+}
+
+/** Options a gRPC server setup collects, by setup method. */
+export interface GrpcServerSetupOptions {
+  readonly grpc?: GrpcServerOptions;
+}
+
+/** The setup of a gRPC server: `.grpc(...)`, the library's own method, `.attach()`. */
+export class GrpcServerSetup<
+  P extends GrpcServerProvider,
+  O extends GrpcServerSetupOptions = GrpcServerSetupOptions,
+> extends ProviderSetup<P, O> {
+  /** The options every gRPC server takes. */
+  grpc(options: GrpcServerOptions): this {
+    return this.set('grpc', options);
+  }
+}
+
+/** A positive whole number, or `undefined`. */
+function positive(option: string, value: number | undefined, min = 1): number | undefined {
+  if (value !== undefined && (!Number.isInteger(value) || value < min)) {
+    throw new DeveloperError(
+      'leyyo.grpc.invalid-options',
+      `${option} must be a whole number of at least ${String(min)}`,
+      { option, value },
+    );
+  }
+  return value;
+}
+
+/**
+ * The gRPC library the application serves its calls with (grpc-js, Connect), one per process, on
+ * a port of its own (gRPC needs HTTP/2). The controllers, the contexts and the errors are Leyyo's;
+ * the provider only takes calls in and writes their answers.
+ */
+export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
+  readonly area = 'grpc-server';
+  readonly port: number;
+  readonly host: string;
+  readonly maxReceiveMessageBytes: number;
+  readonly maxSendMessageBytes: number;
+  readonly drainTimeoutMs: number;
+
+  /**
+   * Takes the technology, the name and the options every gRPC server shares.
+   * @throws {DeveloperError} `leyyo.grpc.invalid-options`.
+   */
+  protected constructor(tech: string, name: string | undefined, options: GrpcServerOptions = {}) {
+    super(tech, name);
+    const port = positive('port', options.port, 0) ?? 50051;
+    if (port > 65535) {
+      throw new DeveloperError('leyyo.grpc.invalid-options', 'port must be at most 65535', {
+        option: 'port',
+        value: port,
+      });
+    }
+    this.port = port;
+    this.host = options.host ?? '0.0.0.0';
+    this.maxReceiveMessageBytes =
+      positive('maxReceiveMessageBytes', options.maxReceiveMessageBytes) ?? 4_194_304;
+    this.maxSendMessageBytes =
+      positive('maxSendMessageBytes', options.maxSendMessageBytes) ?? 4_194_304;
+    this.drainTimeoutMs = positive('drainTimeoutMs', options.drainTimeoutMs, 0) ?? 10_000;
+  }
+
+  /** Serves a service; called for every service before `listen`. */
+  abstract addService(route: GrpcServiceRoute): void;
+
+  /** Starts listening; the services are added by then. */
+  abstract listen(): Promise<GrpcAddress>;
+
+  /** Stops taking calls and waits for the running ones, at most `drainTimeoutMs`. */
+  abstract close(): Promise<void>;
+}
+
+provider.defineArea<GrpcServerProvider>({ area: 'grpc-server', base: GrpcServerProvider });

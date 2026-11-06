@@ -1,0 +1,291 @@
+import type { EventEmitter } from 'node:events';
+import { once } from 'node:events';
+import { fromBinary, toBinary, type DescMethod, type Message } from '@bufbuild/protobuf';
+import { logger, type ProviderFactory } from '@leyyo/core';
+import {
+  GrpcServerProvider,
+  GrpcServerSetup,
+  grpcStatus,
+  type GrpcAddress,
+  type GrpcFailure,
+  type GrpcInbound,
+  type GrpcServerSetupOptions,
+  type GrpcServiceRoute,
+} from '@leyyo/grpc';
+import {
+  Metadata,
+  Server,
+  ServerCredentials,
+  type MethodDefinition,
+  type ServerDuplexStream,
+  type ServerErrorResponse,
+  type ServerReadableStream,
+  type ServerWritableStream,
+  type UntypedHandleCall,
+  type ServerOptions,
+  status,
+  type ServerUnaryCall,
+  type sendUnaryData,
+  type UntypedServiceImplementation,
+} from '@grpc/grpc-js';
+
+/** Options of `.grpcJs(...)`: the channel options of the grpc-js server. */
+export type GrpcJsServerOptions = Omit<ServerOptions, 'interceptors'>;
+
+/** Options a grpc-js server setup collects. */
+export interface GrpcJsServerSetupOptions extends GrpcServerSetupOptions {
+  readonly grpcJs?: GrpcJsServerOptions;
+}
+
+/** The setup of a grpc-js server: `.grpcJs(...)`, `.grpc(...)`, `.attach()`. */
+export class GrpcJsServerSetup extends GrpcServerSetup<
+  GrpcJsServerProvider,
+  GrpcJsServerSetupOptions
+> {
+  /** grpc-js's own channel options (`grpc.keepalive_time_ms`, ...). */
+  grpcJs(options: GrpcJsServerOptions): this {
+    return this.set('grpcJs', options);
+  }
+}
+
+/** Options of grpc-js that Leyyo owns; given ones are overridden, with a warning. */
+const OWNED = ['grpc.max_receive_message_length', 'grpc.max_send_message_length'] as const;
+
+/** The metadata of a call as text, keys in lower case; binary entries are left out. */
+function textOf(metadata: Metadata): Record<string, string> {
+  const text: Record<string, string> = {};
+  for (const [key, value] of Object.entries(metadata.getMap())) {
+    if (typeof value === 'string') {
+      text[key.toLowerCase()] = value;
+    }
+  }
+  return text;
+}
+
+/** The grpc-js status of a gRPC status code; `INTERNAL` for an unknown one. */
+function statusOf(code: number): status {
+  const name = status[code] as keyof typeof status | undefined;
+  return name === undefined ? status.INTERNAL : status[name];
+}
+
+/** The bytes of a Buffer as a plain Uint8Array, so `bytes` fields are never Buffers. */
+export function viewOf(bytes: Buffer): Uint8Array {
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** A call of grpc-js, whatever its kind. */
+type AnyServerCall =
+  | ServerUnaryCall<Message, Message>
+  | ServerReadableStream<Message, Message>
+  | ServerWritableStream<Message, Message>
+  | ServerDuplexStream<Message, Message>;
+
+/** The definition grpc-js serves a method with: its path, its kind and protobuf-es encoding. */
+function definitionOf(method: DescMethod): MethodDefinition<Message, Message> {
+  return {
+    path: `/${method.parent.typeName}/${method.name}`,
+    requestStream:
+      method.methodKind === 'client_streaming' || method.methodKind === 'bidi_streaming',
+    responseStream:
+      method.methodKind === 'server_streaming' || method.methodKind === 'bidi_streaming',
+    originalName: method.localName,
+    requestSerialize: (value) => Buffer.from(toBinary(method.input, value)),
+    requestDeserialize: (bytes) => fromBinary(method.input, viewOf(bytes)),
+    responseSerialize: (value) => Buffer.from(toBinary(method.output, value)),
+    responseDeserialize: (bytes) => fromBinary(method.output, viewOf(bytes)),
+  };
+}
+
+/**
+ * Serves the controllers of `@leyyo/grpc` with grpc-js, on a port of its own:
+ * `GrpcJsServerProvider.create().grpcJs({ 'grpc.keepalive_time_ms': 30_000 }).grpc({ port: 50051 }).attach()`.
+ * `native` is the grpc-js server.
+ */
+export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
+  readonly native: Server;
+
+  /** The setup of a grpc-js server: `.grpcJs(...)`, `.grpc(...)`, `.attach()`. */
+  static create(name?: string): GrpcJsServerSetup {
+    const factory: ProviderFactory<GrpcJsServerProvider, GrpcJsServerSetupOptions> = (o, n) =>
+      new GrpcJsServerProvider(n, o);
+    return new GrpcJsServerSetup(name, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<GrpcJsServerSetupOptions>) {
+    super('grpc-js', name, options.grpc);
+    const given = options.grpcJs ?? {};
+    const overridden = OWNED.filter((key) => given[key] !== undefined);
+    if (overridden.length > 0) {
+      logger
+        .named('leyyo.grpc.GrpcJsServerProvider')
+        .warn('grpc-js options are overridden by the leyyo grpc options', {
+          options: overridden,
+        });
+    }
+    this.native = new Server({
+      ...given,
+      'grpc.max_receive_message_length': this.maxReceiveMessageBytes,
+      'grpc.max_send_message_length': this.maxSendMessageBytes,
+    });
+  }
+
+  /** Serves the methods of the route. */
+  addService(route: GrpcServiceRoute): void {
+    const definition: Record<string, MethodDefinition<Message, Message>> = {};
+    const implementation: UntypedServiceImplementation = {};
+    for (const method of route.methods) {
+      definition[method.localName] = definitionOf(method);
+      implementation[method.localName] = this.#handlerOf(route, method);
+    }
+    this.native.addService(definition, implementation);
+  }
+
+  /** Binds the port, plaintext. */
+  listen(): Promise<GrpcAddress> {
+    return new Promise((resolve, reject) => {
+      this.native.bindAsync(
+        `${this.host}:${String(this.port)}`,
+        ServerCredentials.createInsecure(),
+        (error, port) => {
+          if (error === null) {
+            resolve({ host: this.host, port });
+          } else {
+            reject(error);
+          }
+        },
+      );
+    });
+  }
+
+  /** Waits for the running calls, at most `drainTimeoutMs`, then cuts the rest. */
+  close(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.native.forceShutdown();
+        resolve();
+      }, this.drainTimeoutMs);
+      this.native.tryShutdown(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  /** The grpc-js handler of a method, by its kind. */
+  #handlerOf(route: GrpcServiceRoute, method: DescMethod): UntypedHandleCall {
+    switch (method.methodKind) {
+      case 'unary':
+        return (call: ServerUnaryCall<Message, Message>, callback: sendUnaryData<Message>) => {
+          void this.#answer(route, method, call, { message: call.request }, callback);
+        };
+      case 'client_streaming':
+        return (call: ServerReadableStream<Message, Message>, callback: sendUnaryData<Message>) => {
+          void this.#answer(route, method, call, { messages: call }, callback);
+        };
+      case 'server_streaming':
+        return (call: ServerWritableStream<Message, Message>) => {
+          void this.#write(route, method, call, { message: call.request });
+        };
+      case 'bidi_streaming':
+        return (call: ServerDuplexStream<Message, Message>) => {
+          void this.#write(route, method, call, { messages: call });
+        };
+    }
+  }
+
+  /** Runs the call and answers it once. */
+  async #answer(
+    route: GrpcServiceRoute,
+    method: DescMethod,
+    call: AnyServerCall,
+    input: Pick<GrpcInbound, 'message' | 'messages'>,
+    callback: sendUnaryData<Message>,
+  ): Promise<void> {
+    const outcome = await route.handle(method, inboundOf(call, input));
+    if (!outcome.ok) {
+      callback(errorOf(outcome.failure));
+    } else if ('message' in outcome) {
+      callback(null, outcome.message);
+    } else {
+      callback(null, await lastOf(outcome.stream));
+    }
+  }
+
+  /** Runs the call and writes its messages as they come, waiting when the client is slow. */
+  async #write(
+    route: GrpcServiceRoute,
+    method: DescMethod,
+    call: ServerWritableStream<Message, Message> | ServerDuplexStream<Message, Message>,
+    input: Pick<GrpcInbound, 'message' | 'messages'>,
+  ): Promise<void> {
+    const inbound = inboundOf(call, input);
+    const outcome = await route.handle(method, inbound);
+    if (!outcome.ok) {
+      call.emit('error', errorOf(outcome.failure));
+      return;
+    }
+    if ('message' in outcome) {
+      call.write(outcome.message);
+      call.end();
+      return;
+    }
+    // A cancelled call never drains: stop writing, which stops the handler too.
+    const aborted = once(inbound.signal, 'abort');
+    for await (const message of outcome.stream) {
+      if (inbound.signal.aborted) {
+        break;
+      }
+      if (!call.write(message)) {
+        await Promise.race([once(call, 'drain'), aborted]);
+      }
+    }
+    if (inbound.signal.aborted) {
+      return;
+    }
+    if (outcome.stream.failure === undefined) {
+      call.end();
+    } else {
+      call.emit('error', errorOf(outcome.stream.failure));
+    }
+  }
+}
+
+/** The call as the server sees it; the signal aborts when the client cancels or the deadline passes. */
+function inboundOf(
+  call: AnyServerCall,
+  input: Pick<GrpcInbound, 'message' | 'messages'>,
+): GrpcInbound {
+  const aborted = new AbortController();
+  (call as unknown as EventEmitter).once('cancelled', () => {
+    aborted.abort();
+  });
+  const deadline = call.getDeadline();
+  const at = deadline instanceof Date ? deadline.getTime() : deadline;
+  return {
+    ...input,
+    metadata: textOf(call.metadata),
+    peer: call.getPeer(),
+    signal: aborted.signal,
+    ...(Number.isFinite(at) ? { deadline: new Date(at) } : {}),
+  };
+}
+
+/** The error grpc-js ends a call with: the status, the message and the details in the trailer. */
+function errorOf(failure: GrpcFailure): ServerErrorResponse {
+  const trailer = new Metadata();
+  trailer.set('grpc-status-details-bin', Buffer.from(grpcStatus.toStatusBin(failure)));
+  return Object.assign(new Error(failure.message), {
+    code: statusOf(failure.code),
+    details: failure.message,
+    metadata: trailer,
+  });
+}
+
+/** The last message of a stream; the server never gives a stream for a single answer. */
+async function lastOf(stream: AsyncIterable<Message>): Promise<Message | null> {
+  let last: Message | null = null;
+  for await (const message of stream) {
+    last = message;
+  }
+  return last;
+}

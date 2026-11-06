@@ -1,0 +1,78 @@
+// The service the shared provider tests of @leyyo/grpc/testing serve and call.
+syntax = "proto3";
+
+package leyyo.grpc.suite;
+
+service SuiteService {
+  // An order by id: every kind of field, an error for some ids.
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  // The call as the handler saw it: correlation id, metadata, deadline.
+  rpc Trace(TraceRequest) returns (TraceReply);
+  // Waits, to test deadlines and cancellation.
+  rpc Wait(WaitRequest) returns (WaitReply);
+  // Not served by the suite's controller: UNIMPLEMENTED.
+  rpc Missing(WaitRequest) returns (WaitReply);
+  // Server streaming: the order `count` times; order 13 fails after two.
+  rpc Watch(WatchRequest) returns (stream Order);
+  // Client streaming: the lines summed up.
+  rpc Sum(stream Line) returns (Line);
+  // Bidirectional: every line back, its sku in upper case.
+  rpc Echo(stream Line) returns (stream Line);
+}
+
+message GetOrderRequest {
+  int64 order_id = 1;
+}
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_OPEN = 1;
+  ORDER_STATUS_CLOSED = 2;
+}
+
+message Line {
+  string sku = 1;
+  uint32 quantity = 2;
+}
+
+message Order {
+  int64 id = 1;
+  string user = 2;
+  OrderStatus status = 3;
+  repeated Line lines = 4;
+  map<string, string> labels = 5;
+  bytes signature = 6;
+  oneof payment {
+    string card = 7;
+    Line voucher = 8;
+  }
+  double total = 9;
+  repeated int64 related = 10;
+}
+
+message WatchRequest {
+  int64 order_id = 1;
+  // 0 sends until the client stops.
+  uint32 count = 2;
+}
+
+message TraceRequest {}
+
+message TraceReply {
+  string correlation_id = 1;
+  string method = 2;
+  map<string, string> metadata = 3;
+  bool has_deadline = 4;
+  // The call fields of the context (leyyo.grpc.GrpcCall).
+  string call_service = 5;
+  string call_method = 6;
+  string call_type = 7;
+}
+
+message WaitRequest {
+  uint32 ms = 1;
+}
+
+message WaitReply {
+  bool was_aborted = 1;
+}

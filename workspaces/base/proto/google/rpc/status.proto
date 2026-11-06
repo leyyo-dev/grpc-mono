@@ -1,0 +1,13 @@
+// The wire shape of google.rpc.Status, the rich error model of gRPC: the message of
+// `grpc-status-details-bin`. Same package and field numbers as googleapis.
+syntax = "proto3";
+
+package google.rpc;
+
+import "google/protobuf/any.proto";
+
+message Status {
+  int32 code = 1;
+  string message = 2;
+  repeated google.protobuf.Any details = 3;
+}

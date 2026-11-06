@@ -1,0 +1,8 @@
+# `npm run x:proto`: the TypeScript of proto/ (protobuf-es), into src/gen and src/testing/gen.
+version: v2
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt: [target=ts, import_extension=ts]
+inputs:
+  - directory: proto

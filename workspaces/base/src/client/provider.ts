@@ -1,0 +1,99 @@
+import type { DescMethod, Message } from '@bufbuild/protobuf';
+import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import type { GrpcFailure } from '../wire/status.ts';
+import type { GrpcStream } from '../wire/stream.ts';
+
+/** Leyyo options of the provider (`.client(...)`): defaults of every `GrpcClient`. */
+export interface GrpcClientOptions {
+  /** The deadline of a call that gives none and whose client gives none. */
+  readonly timeoutMs?: number;
+}
+
+/** Options a provider setup collects, by setup method. */
+export interface GrpcClientSetupOptions {
+  readonly client?: GrpcClientOptions;
+}
+
+/** The setup of a gRPC client provider: `.client(...)`, the library's own method, `.attach()`. */
+export class GrpcClientSetup<
+  P extends GrpcClientProvider,
+  O extends GrpcClientSetupOptions = GrpcClientSetupOptions,
+> extends ProviderSetup<P, O> {
+  /** The options every gRPC client provider takes. */
+  client(options: GrpcClientOptions): this {
+    return this.set('client', options);
+  }
+}
+
+/** A call as `GrpcClient` hands it to the provider: everything is resolved. */
+export interface GrpcCallRequest {
+  /** Text metadata, keys in lower case. */
+  readonly metadata: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
+/** What a call that answers once ended with; network failures, deadlines and cancels are failures too. */
+export type GrpcReply =
+  | { readonly ok: true; readonly message: Message }
+  | { readonly ok: false; readonly failure: GrpcFailure };
+
+/** The connection to one target, opened by the provider for a `GrpcClient`. */
+export interface GrpcChannel {
+  /** Sends a unary call; never throws. */
+  unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply>;
+  /** Sends a server-streaming call and reads its messages; the deadline covers the whole stream. */
+  serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream;
+  /** Sends the messages of a client-streaming call as they come, then reads the answer. */
+  clientStream(
+    method: DescMethod,
+    messages: AsyncIterable<Message>,
+    request: GrpcCallRequest,
+  ): Promise<GrpcReply>;
+  /** Sends and reads the messages of a bidi call at the same time. */
+  bidiStream(
+    method: DescMethod,
+    messages: AsyncIterable<Message>,
+    request: GrpcCallRequest,
+  ): GrpcStream;
+  /** Closes the connection; running calls are cancelled. */
+  close(): void;
+}
+
+/**
+ * Sends the calls of every `GrpcClient` through a gRPC library (grpc-js, Connect). One per
+ * process; the clients of target services share it, each with a channel of its own.
+ */
+export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
+  readonly area = 'grpc-client';
+  readonly timeoutMs: number | undefined;
+
+  /**
+   * Takes the library, the name and the options every gRPC client provider shares.
+   * @throws {DeveloperError} `leyyo.grpc.client.invalid-options`.
+   */
+  protected constructor(tech: string, name: string | undefined, options: GrpcClientOptions = {}) {
+    super(tech, name);
+    checkTimeout(options.timeoutMs);
+    this.timeoutMs = options.timeoutMs;
+  }
+
+  /** Opens a channel to `target` (`host:port`), plaintext. */
+  abstract open(target: string): GrpcChannel;
+}
+
+/**
+ * Checks a timeout given in code: a positive whole number of milliseconds.
+ * @throws {DeveloperError} `leyyo.grpc.client.invalid-options`.
+ */
+export function checkTimeout(timeoutMs: number | undefined): void {
+  if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs <= 0)) {
+    throw new DeveloperError(
+      'leyyo.grpc.client.invalid-options',
+      'timeoutMs must be a positive whole number of milliseconds',
+      { option: 'timeoutMs', value: timeoutMs },
+    );
+  }
+}
+
+provider.defineArea<GrpcClientProvider>({ area: 'grpc-client', base: GrpcClientProvider });

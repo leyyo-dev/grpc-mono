@@ -1,0 +1,545 @@
+import {
+  create,
+  type DescMessage,
+  type DescMethod,
+  type DescService,
+  type Message,
+  type MessageInitShape,
+  type MessageShape,
+} from '@bufbuild/protobuf';
+import {
+  attachGuard,
+  correlation,
+  DeveloperError,
+  httpErrorRegistry,
+  Injectable,
+  InternalServerError,
+  OnBootstrap,
+  OnShutdown,
+  provider,
+  reviveError,
+  setupError,
+  type BaseError,
+} from '@leyyo/core';
+import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
+import type { GrpcStream } from '../wire/stream.ts';
+import {
+  GrpcClientCanceledError,
+  GrpcClientNetworkError,
+  GrpcClientTimeoutError,
+} from './errors.ts';
+import {
+  checkTimeout,
+  GrpcClientProvider,
+  type GrpcCallRequest,
+  type GrpcChannel,
+} from './provider.ts';
+
+/** Options of a `GrpcClient` (`.options(...)`). */
+export interface GrpcClientConfig {
+  /** The deadline of every call of this client; the provider's by default. */
+  readonly timeoutMs?: number;
+  /** Text metadata sent with every call; keys in lower case. */
+  readonly metadata?: Readonly<Record<string, string>>;
+  /** Sends the correlation id of the active context; `true` by default. */
+  readonly shouldSendCorrelationId?: boolean;
+}
+
+/** Options of one call. */
+export interface GrpcCallOptions {
+  /** Text metadata of this call; keys in lower case. */
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+  /** Cancels the call; it then fails with `GrpcClientCanceledError`. */
+  readonly signal?: AbortSignal;
+}
+
+/** The method names of a service. */
+type MethodName<S extends DescService> = keyof S['method'] & string;
+
+/** The request of a method: its message, or the init shape of it. */
+type InputOf<S extends DescService, K extends MethodName<S>> = MessageInitShape<
+  S['method'][K]['input']
+>;
+
+/** The answer of a method. */
+type OutputOf<S extends DescService, K extends MethodName<S>> = MessageShape<
+  S['method'][K]['output']
+>;
+
+/** A call resolved by `#prepare`. */
+interface Prepared {
+  readonly method: DescMethod;
+  readonly channel: GrpcChannel;
+  readonly path: string;
+  readonly request: GrpcCallRequest;
+}
+
+/** `methodKind` of protobuf-es in words, for errors. */
+const KINDS: Readonly<Record<DescMethod['methodKind'], string>> = {
+  unary: 'unary',
+  server_streaming: 'server-streaming',
+  client_streaming: 'client-streaming',
+  bidi_streaming: 'bidi',
+};
+
+const TARGET = /^[A-Za-z0-9.-]+:\d{1,5}$|^\[[0-9a-fA-F:]+\]:\d{1,5}$/;
+const METADATA_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+
+/**
+ * Checks metadata given in code: lower-case keys, no binary (`-bin`) entries.
+ * @throws {DeveloperError} `leyyo.grpc.client.invalid-metadata`.
+ */
+function checkMetadata(metadata: Readonly<Record<string, string>> | undefined): void {
+  for (const key of Object.keys(metadata ?? {})) {
+    if (!METADATA_KEY.test(key) || key.endsWith('-bin') || key.startsWith('grpc-')) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.invalid-metadata',
+        `Metadata keys are lower case, never -bin or grpc- ones: '${key}'`,
+        { key },
+      );
+    }
+  }
+}
+
+/**
+ * Calls one target service: `GrpcClient.create('orders').service(OrderService)
+ * .target('orders-service:50051').attach()`, then `client.call('getOrder', { orderId })`. Sends
+ * through the provider of the `grpc-client` area, adds the correlation id and the deadline, and
+ * turns a failed call into the error the service answered (by its name), or into the HTTP error
+ * class of its status.
+ */
+export class GrpcClient<S extends DescService = DescService> {
+  readonly name: string;
+  readonly service: S;
+  /** `host:port`. */
+  readonly target: string;
+  readonly #config: GrpcClientConfig;
+  #channel: GrpcChannel | undefined;
+
+  /** The setup of a client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. */
+  static create(name?: string): GrpcTargetSetup {
+    return new GrpcTargetSetup(name, (n, s, t, c) => new GrpcClient(n, s, t, c));
+  }
+
+  protected constructor(name: string, service: S, target: string, config: GrpcClientConfig) {
+    this.name = name;
+    this.service = service;
+    this.target = target;
+    this.#config = config;
+  }
+
+  /**
+   * Calls a unary method and gives back its answer.
+   * @throws {BaseError} the error the service answered, by its name, or the HTTP error class of
+   * the status (`NotFoundError`, `NotImplementedError`, ...).
+   * @throws {GrpcClientTimeoutError} the deadline passed.
+   * @throws {GrpcClientNetworkError} the server could not be reached.
+   * @throws {GrpcClientCanceledError} the signal canceled the call.
+   * @throws {DeveloperError} `leyyo.grpc.client.unknown-method`,
+   * `leyyo.grpc.client.missing-timeout`, `leyyo.grpc.client.invalid-metadata`,
+   * `leyyo.core.provider.missing` without a provider.
+   */
+  async call<K extends MethodName<S>>(
+    name: K,
+    input: InputOf<S, K>,
+    options: GrpcCallOptions = {},
+  ): Promise<OutputOf<S, K>> {
+    const call = this.#prepare(name, 'unary', options);
+    const reply = await call.channel.unary(
+      call.method,
+      create(call.method.input, input),
+      call.request,
+    );
+    if (reply.ok) {
+      return reply.message as OutputOf<S, K>;
+    }
+    throw this.#errorOf(reply.failure, call.path, call.request.timeoutMs);
+  }
+
+  /**
+   * Calls a server-streaming method and gives its messages as they come: `for await (const order
+   * of client.callServerStream('watch', input))`. Leaving the loop early cancels the call; the
+   * deadline covers the whole stream.
+   * @throws {BaseError} while iterating: the errors of `call`, after the messages that came.
+   * @throws {DeveloperError} the errors of `call`, when called.
+   */
+  callServerStream<K extends MethodName<S>>(
+    name: K,
+    input: InputOf<S, K>,
+    options: GrpcCallOptions = {},
+  ): AsyncIterable<OutputOf<S, K>> {
+    const call = this.#prepare(name, 'server_streaming', options);
+    const stream = call.channel.serverStream(
+      call.method,
+      create(call.method.input, input),
+      call.request,
+    );
+    return this.#read(stream, call.path, call.request.timeoutMs);
+  }
+
+  /**
+   * Calls a client-streaming method: sends the requests as `inputs` gives them (messages or their
+   * init shapes), then gives back the answer.
+   * @throws {BaseError} the errors of `call`.
+   * @throws {DeveloperError} the errors of `call`.
+   */
+  async callClientStream<K extends MethodName<S>>(
+    name: K,
+    inputs: AsyncIterable<InputOf<S, K>>,
+    options: GrpcCallOptions = {},
+  ): Promise<OutputOf<S, K>> {
+    const call = this.#prepare(name, 'client_streaming', options);
+    const reply = await call.channel.clientStream(
+      call.method,
+      this.#write(call.method, inputs),
+      call.request,
+    );
+    if (reply.ok) {
+      return reply.message as OutputOf<S, K>;
+    }
+    throw this.#errorOf(reply.failure, call.path, call.request.timeoutMs);
+  }
+
+  /**
+   * Calls a bidi method: sends the requests as `inputs` gives them and gives the answers as they
+   * come, at the same time.
+   * @throws {BaseError} while iterating: the errors of `call`, after the messages that came.
+   * @throws {DeveloperError} the errors of `call`, when called.
+   */
+  callBidiStream<K extends MethodName<S>>(
+    name: K,
+    inputs: AsyncIterable<InputOf<S, K>>,
+    options: GrpcCallOptions = {},
+  ): AsyncIterable<OutputOf<S, K>> {
+    const call = this.#prepare(name, 'bidi_streaming', options);
+    const stream = call.channel.bidiStream(
+      call.method,
+      this.#write(call.method, inputs),
+      call.request,
+    );
+    return this.#read(stream, call.path, call.request.timeoutMs);
+  }
+
+  /** Closes the channel; the next call opens a new one. */
+  close(): void {
+    this.#channel?.close();
+    this.#channel = undefined;
+  }
+
+  /**
+   * The method of the kind, the channel and the resolved request of a call.
+   * @throws {DeveloperError} `leyyo.grpc.client.unknown-method`,
+   * `leyyo.grpc.client.missing-timeout`, `leyyo.grpc.client.invalid-metadata`.
+   */
+  #prepare(name: string, kind: DescMethod['methodKind'], options: GrpcCallOptions): Prepared {
+    const method = this.service.method[name];
+    if (method?.methodKind !== kind) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.unknown-method',
+        `${this.service.typeName} has no ${KINDS[kind]} method '${name}'`,
+        { service: this.service.typeName, method: name, kind: KINDS[kind] },
+      );
+    }
+    checkTimeout(options.timeoutMs);
+    checkMetadata(options.metadata);
+    const sender = provider.get(GrpcClientProvider);
+    const timeoutMs = options.timeoutMs ?? this.#config.timeoutMs ?? sender.timeoutMs;
+    if (timeoutMs === undefined) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.missing-timeout',
+        'Give a timeoutMs to the call, the client or the provider',
+        { client: this.name },
+      );
+    }
+    const metadata: Record<string, string> = { ...this.#config.metadata, ...options.metadata };
+    if (this.#config.shouldSendCorrelationId !== false) {
+      const headers: Record<string, string> = {};
+      correlation.toHeaders(headers);
+      for (const [key, value] of Object.entries(headers)) {
+        metadata[key.toLowerCase()] = value;
+      }
+    }
+    this.#channel ??= sender.open(this.target);
+    return {
+      method,
+      channel: this.#channel,
+      path: `/${this.service.typeName}/${method.name}`,
+      request: {
+        metadata,
+        timeoutMs,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+    };
+  }
+
+  /**
+   * The requests as messages of the method's input.
+   * @yields {Message} each request, as it comes.
+   */
+  async *#write(method: DescMethod, inputs: AsyncIterable<unknown>): AsyncIterable<Message> {
+    for await (const input of inputs) {
+      yield create(method.input, input as MessageInitShape<DescMessage>);
+    }
+  }
+
+  /**
+   * The messages of a stream, then the error it ended with.
+   * @yields {T} each answer, as it comes.
+   */
+  async *#read<T>(stream: GrpcStream, path: string, timeoutMs: number): AsyncIterable<T> {
+    for await (const message of stream) {
+      yield message as T;
+    }
+    if (stream.failure !== undefined) {
+      throw this.#errorOf(stream.failure, path, timeoutMs);
+    }
+  }
+
+  #errorOf(failure: GrpcFailure, path: string, timeoutMs: number): BaseError {
+    const known = grpcStatus.errorOf(failure);
+    if (known !== undefined) {
+      return reviveError(known);
+    }
+    const params = { path, target: this.target };
+    switch (failure.code) {
+      case 1:
+        return new GrpcClientCanceledError(params);
+      case 4:
+        return new GrpcClientTimeoutError({ ...params, timeoutMs });
+      case 14:
+        return new GrpcClientNetworkError({ ...params, reason: failure.message });
+    }
+    const ErrorClass =
+      httpErrorRegistry.find(grpcStatus.statusOf(failure.code)) ?? InternalServerError;
+    return new ErrorClass(failure.message, params);
+  }
+}
+
+/** The clients of the process, by name. */
+export interface GrpcClientPool {
+  /**
+   * The client of the name (`default` when none is given).
+   * @throws {DeveloperError} `leyyo.grpc.client.not-found` when there is none.
+   */
+  get(name?: string): GrpcClient;
+  /** The client of the name, or `undefined`. */
+  find(name?: string): GrpcClient | undefined;
+  /** Every client, in the order they were attached. */
+  list(): GrpcClient[];
+  /** Only for tests: closes and forgets every client and setup. */
+  $testReset(): void;
+}
+
+/** The pool with the methods the package uses itself; not exported from the package. */
+class GrpcClientPoolImpl implements GrpcClientPool {
+  private readonly _clients = new Map<string, GrpcClient>();
+  private readonly _pending = new Set<object>();
+
+  get(name = 'default'): GrpcClient {
+    const found = this._clients.get(name);
+    if (found === undefined) {
+      throw new DeveloperError('leyyo.grpc.client.not-found', 'No gRPC client of this name', {
+        name,
+      });
+    }
+    return found;
+  }
+
+  find(name = 'default'): GrpcClient | undefined {
+    return this._clients.get(name);
+  }
+
+  list(): GrpcClient[] {
+    return [...this._clients.values()];
+  }
+
+  $testReset(): void {
+    for (const client of this._clients.values()) {
+      client.close();
+    }
+    this._clients.clear();
+    this._pending.clear();
+  }
+
+  /** Remembers a setup until it is attached. */
+  track(setup: object): void {
+    this._pending.add(setup);
+  }
+
+  /**
+   * Adds an attached client.
+   * @throws {DeveloperError} `leyyo.grpc.client.duplicate-name`.
+   */
+  add(setup: object, client: GrpcClient): void {
+    this._pending.delete(setup);
+    if (this._clients.has(client.name)) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.duplicate-name',
+        'A gRPC client of this name is already attached',
+        { name: client.name },
+      );
+    }
+    this._clients.set(client.name, client);
+  }
+
+  /**
+   * Stops the start when a setup was never attached, or clients have no provider.
+   * @throws {DeveloperError} `leyyo.grpc.client.not-attached`, `leyyo.grpc.client.no-provider`.
+   */
+  verify(): void {
+    if (this._pending.size > 0) {
+      throw setupError(
+        'leyyo.grpc.client.not-attached',
+        'A gRPC client setup was created but never attached',
+        { count: this._pending.size },
+      );
+    }
+    if (this._clients.size > 0 && provider.find(GrpcClientProvider) === undefined) {
+      throw setupError(
+        'leyyo.grpc.client.no-provider',
+        'There are gRPC clients but no gRPC client provider; attach one, e.g. GrpcJsClientProvider.create().attach()',
+        { clients: [...this._clients.keys()] },
+      );
+    }
+  }
+}
+
+const pool = new GrpcClientPoolImpl();
+
+/** The gRPC clients of the process: `grpcClients.get('orders')`. */
+export const grpcClients: GrpcClientPool = pool;
+
+/** Creates the client from what its setup collected; `GrpcClient.create` passes a closure. */
+type ClientFactory = <S extends DescService>(
+  name: string,
+  service: S,
+  target: string,
+  config: GrpcClientConfig,
+) => GrpcClient<S>;
+
+/**
+ * The setup of a gRPC client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. Each
+ * method is called at most once; a setup is attached once, and one never attached stops the start.
+ */
+export class GrpcTargetSetup<S extends DescService = DescService> {
+  readonly #name: string | undefined;
+  readonly #create: ClientFactory;
+  #service: DescService | undefined;
+  #target: string | undefined;
+  #config: GrpcClientConfig | undefined;
+  #isUsed = false;
+
+  /** Takes the name given to `GrpcClient.create` and how the client is made. */
+  constructor(name: string | undefined, create: ClientFactory) {
+    this.#name = name;
+    this.#create = create;
+    pool.track(this);
+  }
+
+  /** The service generated from the `.proto` (protobuf-es), e.g. `OrderService`. */
+  service<T extends DescService>(service: T): GrpcTargetSetup<T> {
+    this.#once('service', this.#service);
+    this.#service = service;
+    return this as unknown as GrpcTargetSetup<T>;
+  }
+
+  /** `host:port` of the target service, e.g. `orders-service:50051`. */
+  target(target: string): this {
+    this.#once('target', this.#target);
+    this.#target = target;
+    return this;
+  }
+
+  /** The deadline, metadata and correlation of every call. */
+  options(config: GrpcClientConfig): this {
+    this.#once('options', this.#config);
+    checkTimeout(config.timeoutMs);
+    checkMetadata(config.metadata);
+    this.#config = config;
+    return this;
+  }
+
+  /**
+   * Creates the client and adds it to the pool; it connects at its first call.
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.grpc.client.attached`,
+   * `leyyo.grpc.client.missing-options`, `leyyo.grpc.client.invalid-target`,
+   * `leyyo.grpc.client.duplicate-name`.
+   */
+  attach(): GrpcClient<S> {
+    this.#assertOpen();
+    attachGuard.check({
+      kind: 'grpc-client',
+      name: this.#name ?? 'default',
+      owner: '@leyyo/grpc',
+    });
+    if (this.#service === undefined || this.#target === undefined) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.missing-options',
+        'A gRPC client needs .service(...) and .target(...)',
+        { name: this.#name ?? 'default' },
+      );
+    }
+    if (!TARGET.test(this.#target)) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.invalid-target',
+        `The target is host:port, e.g. 'orders-service:50051': '${this.#target}'`,
+        { target: this.#target },
+      );
+    }
+    this.#isUsed = true;
+    const client = this.#create(
+      this.#name ?? 'default',
+      this.#service as S,
+      this.#target,
+      this.#config ?? {},
+    );
+    pool.add(this, client);
+    return client;
+  }
+
+  #once(method: string, value: unknown): void {
+    this.#assertOpen();
+    if (value !== undefined) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.repeated-option',
+        `.${method}() can be called once on a gRPC client setup`,
+        { method },
+      );
+    }
+  }
+
+  #assertOpen(): void {
+    if (this.#isUsed) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.attached',
+        'This gRPC client setup is already attached; create a new one',
+      );
+    }
+  }
+}
+
+/**
+ * Puts the gRPC clients into the lifecycle: they are checked at bootstrap and closed at
+ * shutdown. Joins the application when the package is imported; never call it yourself.
+ */
+@Injectable()
+export class GrpcClientHost {
+  /**
+   * Checks the setups and the provider.
+   * @throws {DeveloperError} `leyyo.grpc.client.not-attached`, `leyyo.grpc.client.no-provider`.
+   */
+  @OnBootstrap()
+  verify(): void {
+    pool.verify();
+  }
+
+  /** Closes the channel of every client. */
+  @OnShutdown()
+  close(): void {
+    for (const client of pool.list()) {
+      client.close();
+    }
+  }
+}

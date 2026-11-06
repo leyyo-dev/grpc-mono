@@ -1,0 +1,6 @@
+dist/
+coverage/
+**/src/assets/
+**/src/gen/
+package-lock.json
+.idea/

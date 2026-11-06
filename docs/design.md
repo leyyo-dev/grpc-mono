@@ -1,0 +1,202 @@
+# Design
+
+gRPC for the Leyyo platform: the `grpc-server` and `grpc-client` areas of the leyyo `prv` rules,
+their base package and their providers. Decided on 2026-11-06.
+
+## Packages
+
+| Folder               | Package               | Role                                                  |
+| -------------------- | --------------------- | ----------------------------------------------------- |
+| `workspaces/base`    | `@leyyo/grpc`         | both areas, handlers, server, clients, errors, suites |
+| `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`        |
+| `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider`      |
+
+- Two areas, like HTTP (`http-server` of leyyo/server-mono, `http-client` of leyyo/http-mono):
+  `grpc-server` takes calls in, `grpc-client` sends them. Both live in this repository, so the
+  server and the client share one wire contract (metadata, errors) and test each other.
+- The package prefix is `grpc-` for both areas. A technology has one package holding its
+  provider of each area (prv.2.2: `<Tech><Area>Provider`, since the technology serves two areas).
+- Two providers that differ (prv.4.1): `@grpc/grpc-js` is the official library with its own
+  HTTP/2 server; Connect-ES (`@connectrpc/connect-node`) speaks gRPC, gRPC-Web and the Connect
+  protocol on `node:http2`. The base classes are shaped by neither.
+- The folder of grpc-js is `grpcjs`: `js` and `node` are the reserved roles of `mon.2.10` and
+  `mon.2.11`.
+
+## Own port
+
+gRPC needs HTTP/2; the `http-server` area runs on `node:http` (HTTP/1.1). The `grpc-server` area
+therefore listens on a port of its own and does not require `http-server`; a service may run
+both, on two ports (8040 for HTTP, 50051 for gRPC by default).
+
+## Proto-first
+
+Services may be called from other languages, so the `.proto` files are the contract, not the
+TypeScript code.
+
+- Messages and services are generated from the `.proto` files with `buf generate` and
+  `protoc-gen-es` (protobuf-es v2): plain TypeScript types and runtime descriptors (`GenService`,
+  `GenMessage`).
+- `@leyyo/grpc` builds on these descriptors only. Both providers take them: Connect natively,
+  grpc-js through a service definition built from them (its paths and the `toBinary` /
+  `fromBinary` of each message), so no `@grpc/proto-loader` and no `grpc-tools`.
+- `@bufbuild/protobuf`, the runtime of the generated code, is a peer dependency of `@leyyo/grpc`
+  and of every provider: the application installs it once, for its generated code and for them.
+- The `.proto` files of a service are in its monorepo, next to its types (see "Open questions").
+- This repository's own `.proto` files are in `workspaces/base/proto`: the wire shapes of
+  `google.rpc.Status` and `google.rpc.ErrorInfo` and the service of the shared tests;
+  `npm run x:proto` in `workspaces/base` generates `src/gen` from them. Generated code is not
+  linted, formatted or checked by knip.
+
+## Setup
+
+```ts
+GrpcJsServerProvider.create()
+  .grpcJs({ 'grpc.max_concurrent_streams': 100 })
+  .grpc({ port: 50051 })
+  .attach();
+GrpcJsClientProvider.create().grpcJs({}).client({ timeoutMs: 5_000 }).attach();
+// or
+ConnectServerProvider.create().connect({}).grpc({ port: 50051 }).attach();
+ConnectClientProvider.create().connect({}).client({ timeoutMs: 5_000 }).attach();
+```
+
+The grpc-js method is `.grpcJs(...)`, Connect's `.connect(...)`; the server area's method is
+`.grpc(...)` (like `.http(...)`), the client area's `.client(...)` (like `http-client`).
+
+Leyyo options of `.grpc(...)`, the same type for every server provider:
+
+| Option                   | Default   | Meaning                                   |
+| ------------------------ | --------- | ----------------------------------------- |
+| `port`                   | 50051     | 0 picks a free port                       |
+| `host`                   | `0.0.0.0` |                                           |
+| `maxReceiveMessageBytes` | 4 MB      | a larger message is `RESOURCE_EXHAUSTED`  |
+| `maxSendMessageBytes`    | 4 MB      |                                           |
+| `drainTimeoutMs`         | 10 000    | closing waits this long for running calls |
+
+Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md`).
+
+Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none.
+
+## Handlers
+
+```ts
+@GrpcController(OrderService) // the generated GenService
+export class OrderGrpc {
+  @GrpcMethod('createOrder') // unary: a request in, an answer out
+  create(input: CreateOrderRequest, ctx: HandlerContext): Promise<MessageInitShape<typeof OrderSchema>> { ... }
+
+  @GrpcMethod('watchOrders') // server streaming: a request in, messages out
+  async *watch(input: WatchRequest, ctx: HandlerContext): AsyncIterable<MessageInitShape<typeof OrderSchema>> { ... }
+
+  @GrpcMethod('importLines') // client streaming: requests in, an answer out
+  async import(lines: AsyncIterable<Line>): Promise<MessageInitShape<typeof ImportResultSchema>> { ... }
+
+  @GrpcMethod('chat') // bidi: requests in, messages out, at the same time
+  async *chat(notes: AsyncIterable<Note>): AsyncIterable<MessageInitShape<typeof NoteSchema>> { ... }
+}
+```
+
+- `@GrpcController(service)` is the host of the `grpc` context (stereotype `grpc-controller`,
+  suffix `grpc`); `@GrpcMethod(name)` its endpoint, named as the method of the descriptor.
+  Each method is compiled once with `compileHandler`, so middleware of the `grpc` context
+  (security too), output views and duration limits work as in HTTP.
+- A method of the service has one handler in the process; a method without one is answered
+  with `UNIMPLEMENTED`. A method name that is not in the descriptor stops the start.
+- The handler takes the request message as it is and returns the answer, a message or its init
+  shape. `compileHandler` turns the answer into plain data (bigints into strings, bytes into
+  objects); the server makes the output message of it again with the method's schema
+  (`messageTool.restore`).
+- Streams (phase 2): a client-streaming or bidi handler takes the requests as an
+  `AsyncIterable`; a server-streaming or bidi handler returns the messages as an `AsyncIterable`
+  (an `async function*`). `compileHandler` would serialize what a handler returns, so every
+  `@GrpcMethod` carries an inner interceptor that keeps a returned `AsyncIterable` in the handler
+  context (`ctx.setLocal`) instead; a streaming method whose handler returns no stream, or a unary
+  one whose handler returns one, fails with `INTERNAL` (`leyyo.grpc.wrong-answer`).
+- The messages of a stream are pulled in the call's context, one by one, as the provider can
+  write them (back pressure); an error the handler throws ends the stream with its failure after
+  the messages that came. When the client cancels or the deadline passes, `GRPC_CALL.signal`
+  aborts and the server stops the handler (`return`, so its `finally` runs). The middleware runs
+  once per call, not per message.
+- Contexts (the leyyo `ctx` rules): every call runs in a context of kind `grpc`, defined with
+  `registry.defineContext('grpc')`, with the correlation id of the call's metadata
+  (`correlation-id`, the `Correlation-Id` header of HTTP in gRPC's lower case) or a new one.
+- Call fields (`ctx.9`): the rule set `grpcCall` (`leyyo.grpc.GrpcCall`) holds `service`
+  (`orders.v1.OrderService`), `method` (`GetOrder`) and `type` (`unary`, `server-stream`,
+  `client-stream`, `bidi`), written with one `setAll` when the call starts, and `status`, the gRPC
+  status code, written when the call or its stream ends. All are `kinds: ['grpc']`, none
+  `propagate`.
+- `GRPC_CALL` (a token) holds the running call: `service`, `method`, `path`, `metadata`, `peer`,
+  `deadline`, `signal` (aborted when the client cancels or the deadline passes). It is kept in the
+  handler context with `ctx.setLocal` (`ctx.6.2`), never in the async local storage; handlers read
+  it with `ctx.get(GRPC_CALL)` from their second parameter.
+
+## Clients
+
+A client of a target service is a plain `GrpcClient` instance of `@leyyo/grpc`, one per target
+service, all sending through the `grpc-client` provider (as `HttpClient` of `prv.6.2`), kept in
+the `grpcClients` pool by name (prv.6.4):
+
+```ts
+const orders = GrpcClient.create('orders')
+  .service(OrderService)
+  .target('orders-service:50051')
+  .options({ timeoutMs: 3_000, metadata: { 'client-name': 'billing' } })
+  .attach();
+const order = await orders.call('createOrder', input, { signal });
+for await (const order of orders.callServerStream('watchOrders', { userId })) { ... }
+const result = await orders.callClientStream('importLines', lines); // an AsyncIterable
+for await (const note of orders.callBidiStream('chat', notes)) { ... }
+// elsewhere: grpcClients.get('orders')
+```
+
+A stream's messages come as they arrive; its error is thrown after them, while iterating.
+Leaving the loop early cancels the call. The deadline covers the whole call, the stream too.
+
+The client sends the correlation id of the current context and the deadline (the call's
+`timeoutMs`, else the client's, else the provider's), opens its channel at its first call and
+closes it at shutdown. A failed call throws the error the service answered, revived by its name;
+a failure without a Leyyo error is `GrpcClientTimeoutError` (`DEADLINE_EXCEEDED`),
+`GrpcClientCanceledError` (`CANCELLED`), `GrpcClientNetworkError` (`UNAVAILABLE`) or the HTTP
+error class of the status (`UNIMPLEMENTED` → `NotImplementedError`, ...).
+
+## Errors
+
+Errors are told apart by their name only, never by a code (`err.1.1`). gRPC's status code is a
+wire field, like the HTTP status; it is derived from the error, never chosen per case:
+
+- The status comes from the error's HTTP status: 400 `INVALID_ARGUMENT`, 401 `UNAUTHENTICATED`,
+  403 `PERMISSION_DENIED`, 404 `NOT_FOUND`, 409 `ALREADY_EXISTS`, 412 `FAILED_PRECONDITION`,
+  413 `RESOURCE_EXHAUSTED`, 422 `INVALID_ARGUMENT`, 429 `RESOURCE_EXHAUSTED`, 499 `CANCELLED`,
+  501 `UNIMPLEMENTED`, 503 `UNAVAILABLE`, 504 `DEADLINE_EXCEEDED`, any other 4xx
+  `FAILED_PRECONDITION`, the rest `INTERNAL`.
+- The error itself travels in `grpc-status-details-bin` as a `google.rpc.Status` whose details
+  are `google.rpc.ErrorInfo`: `reason` is the error's name, `domain` is `leyyo`, `metadata` its
+  params: strings as they are, every other value as JSON, the keys of those listed in `$json`
+  (`"orderId,lines"`). A `MultipleError` adds one `ErrorInfo` per item. Other languages read the name the standard way; Leyyo clients revive the class from it.
+- The status message is the error's message; developer errors and unknown errors go out as
+  `INTERNAL` without their details, as in HTTP.
+
+## Lifecycle
+
+`GrpcServerHost` mounts the controllers on `@OnReady` and starts listening; on `@OnDrain` it
+stops taking calls and waits for the running ones (grpc-js `tryShutdown`, Connect closing its
+HTTP/2 sessions), then forces the rest closed.
+
+## Tests
+
+`grpcSuite` of `@leyyo/grpc/testing` runs on a real port: the server provider serves the suite's
+controller, the client provider calls it through `GrpcClient`, so one run tests both areas. The
+test file attaches both providers and the suite's client. Each library runs it with itself, and
+`workspaces/connect` runs it across the libraries too (a grpc-js server with the Connect client,
+a Connect server with the grpc-js client), so the wire is proved between them. The suite's
+service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
+
+## Open questions
+
+- Where the `.proto` files of a service live and how other languages get them: `proto/` in its
+  `{name}-types` with the generated code there (front ends may use it with Connect-Web), or a
+  repository of their own, or the Buf Schema Registry.
+- Validation of the input: leyyo rules work on DTO classes, generated messages are not classes.
+  protovalidate (`buf.validate` options in the `.proto`) is the proto-first way.
+- `BUILTIN_PROVIDER_AREAS` of `@leyyo/core` lists the areas Leyyo defines; `grpc-server` and
+  `grpc-client` are in the rules (`prv.5.3`) but not in that list yet (leyyo/common-mono).

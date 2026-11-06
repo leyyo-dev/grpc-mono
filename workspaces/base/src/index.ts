@@ -1,0 +1,56 @@
+// The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
+// loads the Symbol.metadata polyfill the decorators below need and the call scope the calls run in.
+import './guard.ts';
+
+// The wire: the gRPC status of errors and the messages of handlers' answers.
+export { ERROR_DOMAIN, GrpcStatusTool, grpcStatus, JSON_KEYS } from './wire/status.ts';
+export type { GrpcDetail, GrpcFailure } from './wire/status.ts';
+export { MessageTool, messageTool } from './wire/message.ts';
+export type { GrpcStream } from './wire/stream.ts';
+
+// The server: the grpc-server area, its providers' base, the controllers.
+export {
+  GrpcServerProvider,
+  GrpcServerSetup,
+  type GrpcAddress,
+  type GrpcInbound,
+  type GrpcOutcome,
+  type GrpcServerOptions,
+  type GrpcServerSetupOptions,
+  type GrpcServiceRoute,
+} from './server/provider.ts';
+export {
+  GRPC_CALL,
+  GrpcController,
+  GrpcMethod,
+  GrpcServer,
+  GrpcServerHost,
+  grpcServer,
+  type GrpcCall,
+} from './server/server.ts';
+export { grpcCall, type GrpcCallFields } from './server/grpc-call.ctx.ts';
+
+// The clients: the grpc-client area, its providers' base, the clients of target services.
+export {
+  GrpcClientCanceledError,
+  GrpcClientNetworkError,
+  GrpcClientTimeoutError,
+} from './client/errors.ts';
+export {
+  GrpcClientProvider,
+  GrpcClientSetup,
+  type GrpcCallRequest,
+  type GrpcChannel,
+  type GrpcClientOptions,
+  type GrpcClientSetupOptions,
+  type GrpcReply,
+} from './client/provider.ts';
+export {
+  GrpcClient,
+  GrpcClientHost,
+  grpcClients,
+  GrpcTargetSetup,
+  type GrpcCallOptions,
+  type GrpcClientConfig,
+  type GrpcClientPool,
+} from './client/client.ts';

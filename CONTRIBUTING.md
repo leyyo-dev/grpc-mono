@@ -1,0 +1,51 @@
+# Contributing
+
+Leyyo monorepo of gRPC (the leyyo `prv` and `mon` rules). The base package of the `grpc-server`
+and `grpc-client` areas, `@leyyo/grpc` (the contract, the server, the controllers, the clients and
+the shared provider tests), lives in `workspaces/base`; every provider lives in
+`workspaces/{role}` and is published as `@leyyo/grpc-{role}`, holding its library's provider of
+each area. The root `workspaces` field lists them in build order. The design and its decisions are
+in `docs/design.md`, the later phases in `docs/todo.md`. The developer tools (bump, commit,
+publish, banner, generate) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing
+a CI runs needs it.
+
+| Folder               | Package               | Role                                             |
+| -------------------- | --------------------- | ------------------------------------------------ |
+| `workspaces/base`    | `@leyyo/grpc`         | both areas, controllers, clients, suites         |
+| `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`   |
+| `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider` |
+
+## Dependencies
+
+- `@leyyo/core` comes from the registry; it is a peer dependency of every package, and a dev
+  dependency for its own tests; `@leyyo/grpc` is linked from `workspaces/base` (`"*"`).
+- The server listens on a port of its own (HTTP/2); it does not use the `http-server` area.
+- `@bufbuild/protobuf` is a peer dependency of every package. The `.proto` files of the base
+  package are in `workspaces/base/proto`; `npm run x:proto` there generates `src/gen` (buf and
+  protoc-gen-es, root dev dependencies). Generated code is not linted, formatted or checked by
+  knip; never edit it.
+- The library of a provider is installed by that provider only and re-exported from it.
+- Inside this repository packages resolve to their source through the `@leyyo/grpc-mono`
+  condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
+  Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.
+
+## Code
+
+English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full
+strictness, no `any`, standard TC39 decorators, `@leyyo/core` imported first. FQNs come from each
+package's `src/fqn.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `leyyo g fqn leyyo.grpc -w base`.
+
+## Tests
+
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
+  (`[1.1.2] ...`).
+- Every provider runs the shared provider tests of `@leyyo/grpc/testing` on a real port, also
+  against the other provider.
+- Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
+
+## Before committing
+
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like
+for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not
+greater than the one in `HEAD`.
