@@ -3,10 +3,11 @@ import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   asl,
   ConflictError,
+  defineAslRules,
   ErrorDef,
+  type HandlerContext,
   NotImplementedError,
   provider,
-  type HandlerContext,
 } from '@leyyo/core';
 import {
   OrderSchema,
@@ -34,6 +35,10 @@ import type { GrpcServerOptions, GrpcServerProvider } from '../server/provider.t
 import { grpcCall } from '../server/grpc-call.ctx.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
 
+/** A propagated context field, as a service declares one. */
+const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
+  tenantId: { type: 'text', propagate: true },
+});
 /**
  * The behaviour every gRPC provider must have, run on a real port: the server provider serves the
  * suite's controller, the client provider calls it through `GrpcClient`. A test file attaches
@@ -99,7 +104,8 @@ class SuiteGrpc {
     return {
       correlationId: asl.correlationId ?? '',
       method: call.path,
-      metadata: call.metadata,
+      // The propagated field the caller sent, read back from this call's context.
+      metadata: { ...call.metadata, 'suite-tenant': suiteTenant.tenantId ?? '' },
       hasDeadline: call.deadline !== undefined,
       callService: grpcCall.service ?? '',
       callMethod: grpcCall.method ?? '',
@@ -347,6 +353,15 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         'Trace',
         'unary',
       ]);
+    });
+
+    it(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {
+      const reply = await asl.run('test', () => {
+        suiteTenant.set('tenantId', 't-8');
+        return client.call('trace', {});
+      });
+      expect(reply.metadata['baggage']).toBe('leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
+      expect(reply.metadata['suite-tenant']).toBe('t-8');
     });
   });
 }

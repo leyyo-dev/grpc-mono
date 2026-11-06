@@ -9,6 +9,7 @@ import {
 } from '@bufbuild/protobuf';
 import {
   attachGuard,
+  type BaseError,
   correlation,
   DeveloperError,
   httpErrorRegistry,
@@ -16,10 +17,10 @@ import {
   InternalServerError,
   OnBootstrap,
   OnShutdown,
+  propagation,
   provider,
   reviveError,
   setupError,
-  type BaseError,
 } from '@leyyo/core';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
@@ -43,6 +44,11 @@ export interface GrpcClientConfig {
   readonly metadata?: Readonly<Record<string, string>>;
   /** Sends the correlation id of the active context; `true` by default. */
   readonly shouldSendCorrelationId?: boolean;
+  /**
+   * Sends the context fields marked `propagate` in the W3C `baggage` metadata; follows
+   * `shouldSendCorrelationId` when it is not given.
+   */
+  readonly shouldPropagate?: boolean;
 }
 
 /** Options of one call. */
@@ -259,6 +265,9 @@ export class GrpcClient<S extends DescService = DescService> {
       for (const [key, value] of Object.entries(headers)) {
         metadata[key.toLowerCase()] = value;
       }
+    }
+    if (this.#config.shouldPropagate ?? this.#config.shouldSendCorrelationId ?? true) {
+      propagation.toHeaders(metadata);
     }
     this.#channel ??= sender.open(this.target);
     return {

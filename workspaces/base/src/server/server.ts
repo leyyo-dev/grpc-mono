@@ -1,24 +1,25 @@
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import {
+  type AnyClass,
   asl,
   builtin,
   compileHandler,
+  type CompileOptions,
   correlation,
   defineEndpoint,
   defineHost,
+  type HandlerPlan,
   Injectable,
   logger,
   OnDrain,
   OnReady,
+  propagation,
   provider,
   registry,
   setupError,
   stereotypes,
   toErrorResult,
   token,
-  type AnyClass,
-  type CompileOptions,
-  type HandlerPlan,
 } from '@leyyo/core';
 import { messageTool } from '../wire/message.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
@@ -352,6 +353,8 @@ export class GrpcServer {
     return asl.run(
       'grpc',
       async (): Promise<GrpcOutcome> => {
+        // The fields the caller propagated (W3C baggage), through their rules.
+        propagation.fromHeaders(inbound.metadata);
         grpcCall.setAll({
           service: method.parent.typeName,
           method: method.name,
