@@ -1,4 +1,4 @@
-import { create, type DescMethod, type DescService, type Message } from '@bufbuild/protobuf';
+import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import {
   asl,
   builtin,
@@ -6,7 +6,6 @@ import {
   correlation,
   defineEndpoint,
   defineHost,
-  defineInterceptor,
   Injectable,
   logger,
   OnDrain,
@@ -19,9 +18,7 @@ import {
   token,
   type AnyClass,
   type CompileOptions,
-  type HandlerContext,
   type HandlerPlan,
-  type UniversalDecorator,
 } from '@leyyo/core';
 import { messageTool } from '../wire/message.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
@@ -56,9 +53,6 @@ export interface GrpcCall {
  */
 export const GRPC_CALL = token<GrpcCall>('leyyo.grpc.Call');
 
-/** The messages a streaming handler returned, taken before the answer is serialized. */
-const STREAM_OUTPUT = token<AsyncIterable<unknown>>('leyyo.grpc.StreamOutput');
-
 declare module '@leyyo/core' {
   interface StereotypeMap {
     'grpc-controller': true;
@@ -82,15 +76,6 @@ const TYPES: Readonly<Record<DescMethod['methodKind'], string>> = {
   client_streaming: 'client-stream',
   bidi_streaming: 'bidi',
 };
-
-/** Whether a value can be iterated asynchronously: what a streaming handler returns. */
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Partial<AsyncIterable<unknown>>)[Symbol.asyncIterator] === 'function'
-  );
-}
 
 const controllerDef = builtin('leyyo.grpc.GrpcController', () =>
   defineHost<DescService>({
@@ -126,26 +111,6 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
 );
 
 /**
- * Keeps the messages a streaming handler returns out of the answer's serialization: they go to
- * the handler context, the answer is empty. Every `@GrpcMethod` carries it, innermost.
- */
-const streamDef = builtin('leyyo.grpc.StreamOutput', () =>
-  defineInterceptor({
-    fqn: 'leyyo.grpc.StreamOutput',
-    contexts: ['grpc'],
-    targets: ['method'],
-    callback: async (ctx: HandlerContext, _options: undefined, call: () => Promise<unknown>) => {
-      const result = await call();
-      if (isAsyncIterable(result)) {
-        ctx.setLocal(STREAM_OUTPUT, result);
-        return undefined;
-      }
-      return result;
-    },
-  }),
-);
-
-/**
  * A class whose methods serve the methods of a gRPC service: `@GrpcController(OrderService)`,
  * with the service generated from the `.proto` (protobuf-es). Controllers are injectable.
  */
@@ -160,14 +125,7 @@ export const GrpcController = controllerDef.factory((service: DescService) =>
  * an `AsyncIterable` (an `async function*`). A client-streaming or bidi handler takes the
  * requests as an `AsyncIterable`, the others the request.
  */
-export const GrpcMethod = methodDef.factory((name: string): UniversalDecorator => {
-  const endpoint = methodDef.decorate(name);
-  const stream = streamDef.decorate();
-  return (value, context) => {
-    stream(value, context);
-    endpoint(value, context);
-  };
-});
+export const GrpcMethod = methodDef.factory((name: string) => methodDef.decorate(name));
 
 /** A served method and its compiled handler. */
 interface Served {
@@ -180,9 +138,11 @@ interface Served {
 type Within = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
- * The messages of a streaming handler as the provider writes them: each one made a message of
- * the method's output, pulled in the call's context; an error of the handler ends the stream
- * with its failure. The client's cancel or a passed deadline stops the handler (`return`).
+ * The messages of a streaming handler as the provider writes them. `plan.invoke` gives them as a
+ * stream that runs in the call's context, each one through the output pipeline (plain data, as a
+ * unary answer); each is made a message of the method's output again. An error of the handler
+ * ends the stream with its failure (the core logs it); the client's cancel or a passed deadline
+ * stops the handler (`return`), which ends the call.
  */
 class OutputStream implements GrpcStream {
   failure: GrpcFailure | undefined;
@@ -208,27 +168,26 @@ class OutputStream implements GrpcStream {
     let isDone = false;
     try {
       while (!this.#signal.aborted) {
-        let next: IteratorResult<unknown>;
+        let message: Message;
         // Only the handler's errors end the stream with a failure; an error the provider throws
         // in (a destroyed stream) stops the handler below.
         try {
-          next = await this.#within(() => iterator.next());
+          const next = await iterator.next();
+          if (next.done === true) {
+            isDone = true;
+            return;
+          }
+          message = messageTool.restore(this.#method.output, next.value);
         } catch (e) {
           isDone = true;
-          this.failure = await this.#within(() => Promise.resolve(failureOf(e)));
+          this.failure = await this.#within(() => Promise.resolve(failureOf(e, false)));
           return;
         }
-        if (next.done === true) {
-          isDone = true;
-          return;
-        }
-        yield create(this.#method.output, next.value as Message);
+        yield message;
       }
     } finally {
       if (!isDone) {
-        await this.#within(async () => {
-          await iterator.return?.();
-        });
+        await iterator.return?.();
       }
       await this.#within(() => {
         grpcCall.set('status', this.failure?.code ?? (isDone ? 0 : 1));
@@ -238,13 +197,16 @@ class OutputStream implements GrpcStream {
   }
 }
 
-/** The failure of an error thrown in the call's context; logged when it is the server's (5xx). */
-function failureOf(thrown: unknown): GrpcFailure {
+/**
+ * The failure of an error thrown in the call's context; logged when it is the server's (5xx) and
+ * the core has not logged it.
+ */
+function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
   const result = toErrorResult(thrown, asl.correlationId);
   if (result.ok) {
     return { code: 13, message: 'internal error', details: [] };
   }
-  if (result.status >= 500) {
+  if (shouldLog && result.status >= 500) {
     logger.named('leyyo.grpc.GrpcServer').error('grpc call failed', result.error, {
       service: grpcCall.service,
       method: grpcCall.method,
@@ -415,9 +377,7 @@ export class GrpcServer {
     if (served === undefined) {
       return this.#failed(setupError('leyyo.grpc.not-mounted', `${path} is not mounted`));
     }
-    let local: HandlerContext | undefined;
     const result = await served.plan.invoke(inbound.messages ?? inbound.message, (ctx) => {
-      local = ctx;
       ctx.setLocal(GRPC_CALL, call);
     });
     if (!result.ok) {
@@ -425,7 +385,7 @@ export class GrpcServer {
     }
     const isStreaming =
       method.methodKind === 'server_streaming' || method.methodKind === 'bidi_streaming';
-    const stream = local?.find(STREAM_OUTPUT);
+    const { stream } = result;
     if (isStreaming !== (stream !== undefined)) {
       return this.#failed(
         setupError(
@@ -449,7 +409,7 @@ export class GrpcServer {
   }
 
   #failed(thrown: unknown): GrpcOutcome {
-    return { ok: false, failure: failureOf(thrown) };
+    return { ok: false, failure: failureOf(thrown, true) };
   }
 }
 

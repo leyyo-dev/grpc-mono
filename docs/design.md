@@ -108,15 +108,18 @@ export class OrderGrpc {
   (`messageTool.restore`).
 - Streams (phase 2): a client-streaming or bidi handler takes the requests as an
   `AsyncIterable`; a server-streaming or bidi handler returns the messages as an `AsyncIterable`
-  (an `async function*`). `compileHandler` would serialize what a handler returns, so every
-  `@GrpcMethod` carries an inner interceptor that keeps a returned `AsyncIterable` in the handler
-  context (`ctx.setLocal`) instead; a streaming method whose handler returns no stream, or a unary
-  one whose handler returns one, fails with `INTERNAL` (`leyyo.grpc.wrong-answer`).
-- The messages of a stream are pulled in the call's context, one by one, as the provider can
-  write them (back pressure); an error the handler throws ends the stream with its failure after
-  the messages that came. When the client cancels or the deadline passes, `GRPC_CALL.signal`
-  aborts and the server stops the handler (`return`, so its `finally` runs). The middleware runs
-  once per call, not per message.
+  (an `async function*`). `plan.invoke` of @leyyo/core (4.1.63) gives such a handler's items as
+  `result.stream`, each one through the output pipeline (`@Output` is the type of one item), so
+  the server makes each a message again (`messageTool.restore`), as for a unary answer. A
+  streaming method whose handler returns no stream, or a unary one whose handler returns one,
+  fails with `INTERNAL` (`leyyo.grpc.wrong-answer`).
+- The stream runs in the call's context and the call ends with it: the core writes the outcome,
+  the duration and the failure's log line when the stream finishes, fails or is stopped. The
+  messages are pulled one by one, as the provider can write them (back pressure); an error the
+  handler throws ends the stream with its failure after the messages that came. When the client
+  cancels or the deadline passes, `GRPC_CALL.signal` aborts and the server stops the handler
+  (`return`, so its `finally` runs). `grpcCall.status` is written in the call's context when the
+  stream ends. The middleware runs once per call, not per message.
 - Contexts (the leyyo `ctx` rules): every call runs in a context of kind `grpc`, defined with
   `registry.defineContext('grpc')`, with the correlation id of the call's metadata
   (`correlation-id`, the `Correlation-Id` header of HTTP in gRPC's lower case) or a new one.
@@ -193,10 +196,9 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
 
 ## Open questions
 
-- Where the `.proto` files of a service live and how other languages get them: `proto/` in its
-  `{name}-types` with the generated code there (front ends may use it with Connect-Web), or a
-  repository of their own, or the Buf Schema Registry.
-- Validation of the input: leyyo rules work on DTO classes, generated messages are not classes.
-  protovalidate (`buf.validate` options in the `.proto`) is the proto-first way.
+- Where the `.proto` files of a service live and how other languages get them: phase 3 of
+  `docs/todo.md`, with the proposal (`proto/` in its `{name}-types`, the Buf Schema Registry
+  later).
+- Validation of the input: phase 3 of `docs/todo.md`, with the proposal (protovalidate).
 - `BUILTIN_PROVIDER_AREAS` of `@leyyo/core` lists the areas Leyyo defines; `grpc-server` and
   `grpc-client` are in the rules (`prv.5.3`) but not in that list yet (leyyo/common-mono).
