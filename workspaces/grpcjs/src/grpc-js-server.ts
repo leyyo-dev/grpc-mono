@@ -180,7 +180,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
         };
       case 'client_streaming':
         return (call: ServerReadableStream<Message, Message>, callback: sendUnaryData<Message>) => {
-          void this.#answer(route, method, call, { messages: call }, callback);
+          void this.#answer(route, method, call, { messages: requestsOf(call) }, callback);
         };
       case 'server_streaming':
         return (call: ServerWritableStream<Message, Message>) => {
@@ -188,7 +188,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
         };
       case 'bidi_streaming':
         return (call: ServerDuplexStream<Message, Message>) => {
-          void this.#write(route, method, call, { messages: call });
+          void this.#write(route, method, call, { messages: requestsOf(call) });
         };
     }
   }
@@ -248,6 +248,17 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
       call.emit('error', errorOf(outcome.stream.failure));
     }
   }
+}
+
+/**
+ * The requests of a client-streaming or bidi call. The stream's own iterator destroys the call
+ * when the requests end (`destroyOnReturn`), which on a bidi call also kills the side the answers
+ * are written to; this one leaves the call to grpc-js.
+ */
+function requestsOf(
+  call: ServerReadableStream<Message, Message> | ServerDuplexStream<Message, Message>,
+): AsyncIterable<Message> {
+  return call.iterator({ destroyOnReturn: false }) as AsyncIterable<Message>;
 }
 
 /** The call as the server sees it; the signal aborts when the client cancels or the deadline passes. */

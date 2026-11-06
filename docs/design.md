@@ -155,6 +155,10 @@ for await (const note of orders.callBidiStream('chat', notes)) { ... }
 A stream's messages come as they arrive; its error is thrown after them, while iterating.
 Leaving the loop early cancels the call. The deadline covers the whole call, the stream too.
 
+The client sends the context fields marked `propagate` in the W3C `baggage` metadata
+(`propagation.toHeaders`; `shouldPropagate`, which follows `shouldSendCorrelationId` when not
+given), and the server reads them back into the call's context (`propagation.fromHeaders`).
+
 The client sends the correlation id of the current context and the deadline (the call's
 `timeoutMs`, else the client's, else the provider's), opens its channel at its first call and
 closes it at shutdown. A failed call throws the error the service answered, revived by its name;
