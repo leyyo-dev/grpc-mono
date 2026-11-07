@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   asl,
@@ -8,6 +8,7 @@ import {
   type HandlerContext,
   NotImplementedError,
   provider,
+  ServiceUnavailableError,
 } from '@leyyo/core';
 import {
   OrderSchema,
@@ -23,8 +24,11 @@ import {
   type WaitRequest,
 } from '../gen/leyyo/grpc/suite/suite_pb.ts';
 import { ErrorInfoSchema } from '../gen/google/rpc/error_details_pb.ts';
-import type { GrpcClient } from '../client/client.ts';
-import { grpcClients } from '../client/client.ts';
+import {
+  Health,
+  HealthCheckResponse_ServingStatus as ServingStatus,
+} from '../gen/grpc/health/v1/health_pb.ts';
+import { GrpcClient, grpcClients } from '../client/client.ts';
 import {
   GrpcClientCanceledError,
   GrpcClientNetworkError,
@@ -33,6 +37,7 @@ import {
 import { GrpcClientProvider, type GrpcClientOptions } from '../client/provider.ts';
 import type { GrpcServerOptions, GrpcServerProvider } from '../server/provider.ts';
 import { grpcCall } from '../server/grpc-call.ctx.ts';
+import { grpcHealth, type HealthReporter } from '../server/health.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
 
 /** A propagated context field, as a service declares one. */
@@ -191,6 +196,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
   const id = (suite: number, test?: number): string =>
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   let client: GrpcClient<typeof SuiteService>;
+  let health: GrpcClient<typeof Health>;
   let target = '';
 
   beforeAll(async () => {
@@ -200,9 +206,11 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
     const address = await grpcServer.listen();
     target = `127.0.0.1:${String(address?.port)}`;
     client = setup.target('suite', target);
+    health = GrpcClient.create('health').service(Health).target(target).attach();
   });
 
   afterAll(async () => {
+    grpcHealth.$testReset();
     grpcClients.$testReset();
     await grpcServer.close();
     grpcServer.$testReset();
@@ -362,6 +370,77 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       });
       expect(reply.metadata['baggage']).toBe('leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
       expect(reply.metadata['suite-tenant']).toBe('t-8');
+    });
+  });
+  describe(`${id(2)} the health protocol, grpc.health.v1`, () => {
+    /** A readiness report that says `status`, or fails. */
+    const report = (status: string | ServiceUnavailableError): HealthReporter => ({
+      check: () =>
+        typeof status === 'string' ? Promise.resolve({ status }) : Promise.reject(status),
+    });
+
+    afterEach(() => {
+      grpcHealth.$testReset();
+    });
+
+    it(`${id(2, 1)} the whole server, "", is SERVING while it runs`, async () => {
+      const reply = await health.call('check', { service: '' });
+      expect(reply.status).toBe(ServingStatus.SERVING);
+    });
+
+    it(`${id(2, 2)} a mounted service is SERVING, the health service too`, async () => {
+      const suite = await health.call('check', { service: 'leyyo.grpc.suite.SuiteService' });
+      const own = await health.call('check', { service: 'grpc.health.v1.Health' });
+      expect([suite.status, own.status]).toEqual([ServingStatus.SERVING, ServingStatus.SERVING]);
+    });
+
+    it(`${id(2, 3)} a service the server does not serve is NOT_FOUND`, async () => {
+      const method = Health.method.check;
+      const reply = await provider
+        .get(GrpcClientProvider)
+        .open(target)
+        .unary(method, create(method.input, { service: 'nope.v1.Missing' }), {
+          metadata: {},
+          timeoutMs: 5_000,
+        });
+      expect(reply.ok).toBe(false);
+      expect(reply.ok ? 0 : reply.failure.code).toBe(5);
+    });
+
+    it(`${id(2, 4)} the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
+      const statuses: ServingStatus[] = [];
+      for (const status of ['UP', 'DEGRADED', 'DOWN', new ServiceUnavailableError()]) {
+        grpcHealth.use(report(status));
+        statuses.push((await health.call('check', { service: '' })).status);
+      }
+      expect(statuses).toEqual([
+        ServingStatus.SERVING,
+        ServingStatus.SERVING,
+        ServingStatus.NOT_SERVING,
+        ServingStatus.NOT_SERVING,
+      ]);
+    });
+
+    it(`${id(2, 5)} Watch answers the status now, then each change, on the open stream`, async () => {
+      grpcHealth.$testReset(10);
+      grpcHealth.use(report('UP'));
+      const seen: ServingStatus[] = [];
+      for await (const reply of health.callServerStream('watch', { service: '' })) {
+        seen.push(reply.status);
+        if (seen.length === 1) {
+          grpcHealth.use(report('DOWN'));
+        } else {
+          break;
+        }
+      }
+      expect(seen).toEqual([ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
+    });
+
+    it(`${id(2, 6)} Watch of an unknown service answers SERVICE_UNKNOWN`, async () => {
+      for await (const reply of health.callServerStream('watch', { service: 'nope.v1.Missing' })) {
+        expect(reply.status).toBe(ServingStatus.SERVICE_UNKNOWN);
+        break;
+      }
     });
   });
 }

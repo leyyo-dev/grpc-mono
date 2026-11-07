@@ -56,6 +56,11 @@ export interface GrpcServerOptions {
   readonly maxSendMessageBytes?: number;
   /** How long closing waits for the running calls before it cuts them; 10 000 by default. */
   readonly drainTimeoutMs?: number;
+  /**
+   * Whether the server answers the standard health protocol, `grpc.health.v1.Health`, for
+   * Kubernetes `grpc:` probes; `true` by default.
+   */
+  readonly health?: boolean;
 }
 
 /** Options a gRPC server setup collects, by setup method. */
@@ -98,6 +103,8 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly maxReceiveMessageBytes: number;
   readonly maxSendMessageBytes: number;
   readonly drainTimeoutMs: number;
+  /** Whether the server answers `grpc.health.v1.Health`. */
+  readonly health: boolean;
 
   /**
    * Takes the technology, the name and the options every gRPC server shares.
@@ -119,6 +126,7 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
     this.maxSendMessageBytes =
       positive('maxSendMessageBytes', options.maxSendMessageBytes) ?? 4_194_304;
     this.drainTimeoutMs = positive('drainTimeoutMs', options.drainTimeoutMs, 0) ?? 10_000;
+    this.health = options.health ?? true;
   }
 
   /** Serves a service; called for every service before `listen`. */

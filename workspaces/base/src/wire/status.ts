@@ -62,8 +62,34 @@ const CODE_TO_STATUS: Readonly<Record<number, number>> = {
   16: 401, // UNAUTHENTICATED
 };
 
+/** The names of the gRPC status codes, by code. */
+const CODE_NAMES: readonly string[] = [
+  'OK',
+  'CANCELLED',
+  'UNKNOWN',
+  'INVALID_ARGUMENT',
+  'DEADLINE_EXCEEDED',
+  'NOT_FOUND',
+  'ALREADY_EXISTS',
+  'PERMISSION_DENIED',
+  'RESOURCE_EXHAUSTED',
+  'FAILED_PRECONDITION',
+  'ABORTED',
+  'OUT_OF_RANGE',
+  'UNIMPLEMENTED',
+  'INTERNAL',
+  'UNAVAILABLE',
+  'DATA_LOSS',
+  'UNAUTHENTICATED',
+];
+
 /** Turns errors into gRPC failures and back; the error is told apart by its name only. */
 export class GrpcStatusTool {
+  /** The name of a gRPC status code, e.g. `NOT_FOUND` for 5; `UNKNOWN` for a code out of range. */
+  nameOf(code: number): string {
+    return CODE_NAMES[code] ?? 'UNKNOWN';
+  }
+
   /** The gRPC status code of an HTTP status: the table, else 9 for 4xx and 13 for the rest. */
   codeOf(status: number): number {
     return STATUS_TO_CODE[status] ?? (status >= 400 && status < 500 ? 9 : 13);

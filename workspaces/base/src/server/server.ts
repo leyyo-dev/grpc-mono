@@ -13,6 +13,7 @@ import {
   logger,
   OnDrain,
   OnReady,
+  packageGuard,
   propagation,
   provider,
   registry,
@@ -21,10 +22,12 @@ import {
   toErrorResult,
   token,
 } from '@leyyo/core';
+import { grpcMetrics } from '../metrics.ts';
 import { messageTool } from '../wire/message.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
+import { grpcHealth } from './health.ts';
 import {
   GrpcServerProvider,
   type GrpcAddress,
@@ -151,17 +154,20 @@ class OutputStream implements GrpcStream {
   readonly #method: DescMethod;
   readonly #signal: AbortSignal;
   readonly #within: Within;
+  private readonly _ended: (code: number) => void;
 
   constructor(
     source: AsyncIterable<unknown>,
     method: DescMethod,
     signal: AbortSignal,
     within: Within,
+    ended: (code: number) => void,
   ) {
     this.#source = source;
     this.#method = method;
     this.#signal = signal;
     this.#within = within;
+    this._ended = ended;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
@@ -190,8 +196,10 @@ class OutputStream implements GrpcStream {
       if (!isDone) {
         await iterator.return?.();
       }
+      const code = this.failure?.code ?? (isDone ? 0 : 1);
+      this._ended(code);
       await this.#within(() => {
-        grpcCall.set('status', this.failure?.code ?? (isDone ? 0 : 1));
+        grpcCall.set('status', code);
         return Promise.resolve();
       });
     }
@@ -225,6 +233,8 @@ export class GrpcServer {
   #provider: GrpcServerProvider | undefined;
   #served = new Map<string, Served>();
   #address: GrpcAddress | undefined;
+  // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
+  private _closing = new AbortController();
 
   /** The paths served, e.g. `/orders.v1.OrderService/GetOrder`. */
   get paths(): readonly string[] {
@@ -288,6 +298,15 @@ export class GrpcServer {
         handle: (method, call) => this.#handle(method, call),
       });
     }
+    this._closing = new AbortController();
+    const health = grpcHealth.route({
+      isMounted: (name) => services.has(name) || name === health.service.typeName,
+      closing: this._closing.signal,
+    });
+    // A controller of its own for the health service wins over the built-in one.
+    if (server.health && !services.has(health.service.typeName)) {
+      server.addService(health);
+    }
     this.#provider = server;
     logger.named('leyyo.grpc.GrpcServer').info('grpc server mounted', {
       provider: server.label,
@@ -308,6 +327,7 @@ export class GrpcServer {
 
   /** Stops taking calls and waits for the running ones. */
   async close(): Promise<void> {
+    this._closing.abort();
     await this.#provider?.close();
     this.#provider = undefined;
     this.#address = undefined;
@@ -315,6 +335,7 @@ export class GrpcServer {
 
   /** Forgets the handlers. Only for tests. */
   $testReset(): void {
+    this._closing = new AbortController();
     this.#provider = undefined;
     this.#served = new Map();
     this.#address = undefined;
@@ -338,6 +359,15 @@ export class GrpcServer {
    * its result into the reply: its answer, its messages (a stream) or its error.
    */
   async #handle(method: DescMethod, inbound: GrpcInbound): Promise<GrpcOutcome> {
+    const started = performance.now();
+    const handled = (code: number): void => {
+      grpcMetrics.handled(
+        method.parent.typeName,
+        method.name,
+        grpcStatus.nameOf(code),
+        (performance.now() - started) / 1_000,
+      );
+    };
     const path = `/${method.parent.typeName}/${method.name}`;
     const served = this.#served.get(path);
     const given = correlation.fromHeaders(inbound.metadata);
@@ -360,9 +390,11 @@ export class GrpcServer {
           method: method.name,
           type: TYPES[method.methodKind],
         });
-        const outcome = await this.#run(served, method, inbound, call, path);
+        const outcome = await this.#run(served, method, inbound, call, path, handled);
         if (!('stream' in outcome)) {
-          grpcCall.set('status', outcome.ok ? 0 : outcome.failure.code);
+          const code = outcome.ok ? 0 : outcome.failure.code;
+          grpcCall.set('status', code);
+          handled(code);
         }
         return outcome;
       },
@@ -376,6 +408,7 @@ export class GrpcServer {
     inbound: GrpcInbound,
     call: GrpcCall,
     path: string,
+    handled: (code: number) => void,
   ): Promise<GrpcOutcome> {
     if (served === undefined) {
       return this.#failed(setupError('leyyo.grpc.not-mounted', `${path} is not mounted`));
@@ -402,7 +435,10 @@ export class GrpcServer {
     }
     if (stream !== undefined) {
       const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;
-      return { ok: true, stream: new OutputStream(stream, method, inbound.signal, within) };
+      return {
+        ok: true,
+        stream: new OutputStream(stream, method, inbound.signal, within, handled),
+      };
     }
     try {
       return { ok: true, message: messageTool.restore(method.output, result.body) };
@@ -421,13 +457,16 @@ export const grpcServer = new GrpcServer();
 
 /**
  * Puts the gRPC server into the lifecycle: the controllers are mounted and the server listens
- * when the application gets ready; it stops taking calls when the application drains.
+ * when the application gets ready; it stops taking calls when the application drains. When the
+ * application has imported `@leyyo/app-infra`, the health service answers from its readiness
+ * report and `grpcMetrics` measures the calls.
  */
 @Injectable()
 export class GrpcServerHost {
   /** Mounts the controllers and starts listening. */
   @OnReady()
   async start(): Promise<void> {
+    await this._attachInfra();
     grpcServer.mount();
     await grpcServer.listen();
   }
@@ -436,5 +475,19 @@ export class GrpcServerHost {
   @OnDrain()
   async stop(): Promise<void> {
     await grpcServer.close();
+  }
+
+  /**
+   * The readiness report for the health service and the metrics of `grpcMetrics`, when the
+   * application has imported `@leyyo/app-infra`; it is never loaded from here, so an application
+   * without it gets no infra endpoints.
+   */
+  private async _attachInfra(): Promise<void> {
+    if (!packageGuard.has('@leyyo/app-infra')) {
+      return;
+    }
+    const infra = await import('@leyyo/app-infra');
+    grpcMetrics.attach(infra.metrics);
+    grpcHealth.use(infra.health);
   }
 }
