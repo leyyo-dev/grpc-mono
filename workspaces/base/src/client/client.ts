@@ -120,8 +120,8 @@ export class GrpcClient<S extends DescService = DescService> {
   readonly service: S;
   /** `host:port`. */
   readonly target: string;
-  readonly #config: GrpcClientConfig;
-  #channel: GrpcChannel | undefined;
+  private readonly _config: GrpcClientConfig;
+  private _channel: GrpcChannel | undefined;
 
   /** The setup of a client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. */
   static create(name?: string): GrpcTargetSetup {
@@ -132,7 +132,7 @@ export class GrpcClient<S extends DescService = DescService> {
     this.name = name;
     this.service = service;
     this.target = target;
-    this.#config = config;
+    this._config = config;
   }
 
   /**
@@ -151,7 +151,7 @@ export class GrpcClient<S extends DescService = DescService> {
     input: InputOf<S, K>,
     options: GrpcCallOptions = {},
   ): Promise<OutputOf<S, K>> {
-    const call = this.#prepare(name, 'unary', options);
+    const call = this._prepare(name, 'unary', options);
     const reply = await call.channel.unary(
       call.method,
       create(call.method.input, input),
@@ -160,7 +160,7 @@ export class GrpcClient<S extends DescService = DescService> {
     if (reply.ok) {
       return reply.message as OutputOf<S, K>;
     }
-    throw this.#errorOf(reply.failure, call.path, call.request.timeoutMs);
+    throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
   }
 
   /**
@@ -175,13 +175,13 @@ export class GrpcClient<S extends DescService = DescService> {
     input: InputOf<S, K>,
     options: GrpcCallOptions = {},
   ): AsyncIterable<OutputOf<S, K>> {
-    const call = this.#prepare(name, 'server_streaming', options);
+    const call = this._prepare(name, 'server_streaming', options);
     const stream = call.channel.serverStream(
       call.method,
       create(call.method.input, input),
       call.request,
     );
-    return this.#read(stream, call.path, call.request.timeoutMs);
+    return this._read(stream, call.path, call.request.timeoutMs);
   }
 
   /**
@@ -195,16 +195,16 @@ export class GrpcClient<S extends DescService = DescService> {
     inputs: AsyncIterable<InputOf<S, K>>,
     options: GrpcCallOptions = {},
   ): Promise<OutputOf<S, K>> {
-    const call = this.#prepare(name, 'client_streaming', options);
+    const call = this._prepare(name, 'client_streaming', options);
     const reply = await call.channel.clientStream(
       call.method,
-      this.#write(call.method, inputs),
+      this._write(call.method, inputs),
       call.request,
     );
     if (reply.ok) {
       return reply.message as OutputOf<S, K>;
     }
-    throw this.#errorOf(reply.failure, call.path, call.request.timeoutMs);
+    throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
   }
 
   /**
@@ -218,19 +218,19 @@ export class GrpcClient<S extends DescService = DescService> {
     inputs: AsyncIterable<InputOf<S, K>>,
     options: GrpcCallOptions = {},
   ): AsyncIterable<OutputOf<S, K>> {
-    const call = this.#prepare(name, 'bidi_streaming', options);
+    const call = this._prepare(name, 'bidi_streaming', options);
     const stream = call.channel.bidiStream(
       call.method,
-      this.#write(call.method, inputs),
+      this._write(call.method, inputs),
       call.request,
     );
-    return this.#read(stream, call.path, call.request.timeoutMs);
+    return this._read(stream, call.path, call.request.timeoutMs);
   }
 
   /** Closes the channel; the next call opens a new one. */
   close(): void {
-    this.#channel?.close();
-    this.#channel = undefined;
+    this._channel?.close();
+    this._channel = undefined;
   }
 
   /**
@@ -238,7 +238,11 @@ export class GrpcClient<S extends DescService = DescService> {
    * @throws {DeveloperError} `leyyo.grpc.client.unknown-method`,
    * `leyyo.grpc.client.missing-timeout`, `leyyo.grpc.client.invalid-metadata`.
    */
-  #prepare(name: string, kind: DescMethod['methodKind'], options: GrpcCallOptions): Prepared {
+  private _prepare(
+    name: string,
+    kind: DescMethod['methodKind'],
+    options: GrpcCallOptions,
+  ): Prepared {
     const method = this.service.method[name];
     if (method?.methodKind !== kind) {
       throw new DeveloperError(
@@ -250,7 +254,7 @@ export class GrpcClient<S extends DescService = DescService> {
     checkTimeout(options.timeoutMs);
     checkMetadata(options.metadata);
     const sender = provider.get(GrpcClientProvider);
-    const timeoutMs = options.timeoutMs ?? this.#config.timeoutMs ?? sender.timeoutMs;
+    const timeoutMs = options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs;
     if (timeoutMs === undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-timeout',
@@ -258,21 +262,21 @@ export class GrpcClient<S extends DescService = DescService> {
         { client: this.name },
       );
     }
-    const metadata: Record<string, string> = { ...this.#config.metadata, ...options.metadata };
-    if (this.#config.shouldSendCorrelationId !== false) {
+    const metadata: Record<string, string> = { ...this._config.metadata, ...options.metadata };
+    if (this._config.shouldSendCorrelationId !== false) {
       const headers: Record<string, string> = {};
       correlation.toHeaders(headers);
       for (const [key, value] of Object.entries(headers)) {
         metadata[key.toLowerCase()] = value;
       }
     }
-    if (this.#config.shouldPropagate ?? this.#config.shouldSendCorrelationId ?? true) {
+    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
       propagation.toHeaders(metadata);
     }
-    this.#channel ??= sender.open(this.target);
+    this._channel ??= sender.open(this.target);
     return {
       method,
-      channel: this.#channel,
+      channel: this._channel,
       path: `/${this.service.typeName}/${method.name}`,
       request: {
         metadata,
@@ -286,7 +290,10 @@ export class GrpcClient<S extends DescService = DescService> {
    * The requests as messages of the method's input.
    * @yields {Message} each request, as it comes.
    */
-  async *#write(method: DescMethod, inputs: AsyncIterable<unknown>): AsyncIterable<Message> {
+  private async *_write(
+    method: DescMethod,
+    inputs: AsyncIterable<unknown>,
+  ): AsyncIterable<Message> {
     for await (const input of inputs) {
       yield create(method.input, input as MessageInitShape<DescMessage>);
     }
@@ -296,16 +303,16 @@ export class GrpcClient<S extends DescService = DescService> {
    * The messages of a stream, then the error it ended with.
    * @yields {T} each answer, as it comes.
    */
-  async *#read<T>(stream: GrpcStream, path: string, timeoutMs: number): AsyncIterable<T> {
+  private async *_read<T>(stream: GrpcStream, path: string, timeoutMs: number): AsyncIterable<T> {
     for await (const message of stream) {
       yield message as T;
     }
     if (stream.failure !== undefined) {
-      throw this.#errorOf(stream.failure, path, timeoutMs);
+      throw this._errorOf(stream.failure, path, timeoutMs);
     }
   }
 
-  #errorOf(failure: GrpcFailure, path: string, timeoutMs: number): BaseError {
+  private _errorOf(failure: GrpcFailure, path: string, timeoutMs: number): BaseError {
     const known = grpcStatus.errorOf(failure);
     if (known !== undefined) {
       return reviveError(known);
@@ -432,40 +439,40 @@ type ClientFactory = <S extends DescService>(
  * method is called at most once; a setup is attached once, and one never attached stops the start.
  */
 export class GrpcTargetSetup<S extends DescService = DescService> {
-  readonly #name: string | undefined;
-  readonly #create: ClientFactory;
-  #service: DescService | undefined;
-  #target: string | undefined;
-  #config: GrpcClientConfig | undefined;
-  #isUsed = false;
+  private readonly _name: string | undefined;
+  private readonly _create: ClientFactory;
+  private _service: DescService | undefined;
+  private _target: string | undefined;
+  private _config: GrpcClientConfig | undefined;
+  private _isUsed = false;
 
   /** Takes the name given to `GrpcClient.create` and how the client is made. */
   constructor(name: string | undefined, create: ClientFactory) {
-    this.#name = name;
-    this.#create = create;
+    this._name = name;
+    this._create = create;
     pool.track(this);
   }
 
   /** The service generated from the `.proto` (protobuf-es), e.g. `OrderService`. */
   service<T extends DescService>(service: T): GrpcTargetSetup<T> {
-    this.#once('service', this.#service);
-    this.#service = service;
+    this._once('service', this._service);
+    this._service = service;
     return this as unknown as GrpcTargetSetup<T>;
   }
 
   /** `host:port` of the target service, e.g. `orders-service:50051`. */
   target(target: string): this {
-    this.#once('target', this.#target);
-    this.#target = target;
+    this._once('target', this._target);
+    this._target = target;
     return this;
   }
 
   /** The deadline, metadata and correlation of every call. */
   options(config: GrpcClientConfig): this {
-    this.#once('options', this.#config);
+    this._once('options', this._config);
     checkTimeout(config.timeoutMs);
     checkMetadata(config.metadata);
-    this.#config = config;
+    this._config = config;
     return this;
   }
 
@@ -477,39 +484,39 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
    * `leyyo.grpc.client.duplicate-name`.
    */
   attach(): GrpcClient<S> {
-    this.#assertOpen();
+    this._assertOpen();
     attachGuard.check({
       kind: 'grpc-client',
-      name: this.#name ?? 'default',
+      name: this._name ?? 'default',
       owner: '@leyyo/grpc',
     });
-    if (this.#service === undefined || this.#target === undefined) {
+    if (this._service === undefined || this._target === undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-options',
         'A gRPC client needs .service(...) and .target(...)',
-        { name: this.#name ?? 'default' },
+        { name: this._name ?? 'default' },
       );
     }
-    if (!TARGET.test(this.#target)) {
+    if (!TARGET.test(this._target)) {
       throw new DeveloperError(
         'leyyo.grpc.client.invalid-target',
-        `The target is host:port, e.g. 'orders-service:50051': '${this.#target}'`,
-        { target: this.#target },
+        `The target is host:port, e.g. 'orders-service:50051': '${this._target}'`,
+        { target: this._target },
       );
     }
-    this.#isUsed = true;
-    const client = this.#create(
-      this.#name ?? 'default',
-      this.#service as S,
-      this.#target,
-      this.#config ?? {},
+    this._isUsed = true;
+    const client = this._create(
+      this._name ?? 'default',
+      this._service as S,
+      this._target,
+      this._config ?? {},
     );
     pool.add(this, client);
     return client;
   }
 
-  #once(method: string, value: unknown): void {
-    this.#assertOpen();
+  private _once(method: string, value: unknown): void {
+    this._assertOpen();
     if (value !== undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.repeated-option',
@@ -519,8 +526,8 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     }
   }
 
-  #assertOpen(): void {
-    if (this.#isUsed) {
+  private _assertOpen(): void {
+    if (this._isUsed) {
       throw new DeveloperError(
         'leyyo.grpc.client.attached',
         'This gRPC client setup is already attached; create a new one',

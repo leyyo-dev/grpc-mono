@@ -59,24 +59,24 @@ function failureOf(thrown: unknown): GrpcFailure {
  */
 class ReadStream implements GrpcStream {
   failure: GrpcFailure | undefined;
-  readonly #open: (signal: AbortSignal) => Promise<AsyncIterable<Message>>;
-  readonly #signal: AbortSignal | undefined;
+  private readonly _open: (signal: AbortSignal) => Promise<AsyncIterable<Message>>;
+  private readonly _signal: AbortSignal | undefined;
 
   constructor(
     open: (signal: AbortSignal) => Promise<AsyncIterable<Message>>,
     signal: AbortSignal | undefined,
   ) {
-    this.#open = open;
-    this.#signal = signal;
+    this._open = open;
+    this._signal = signal;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
     const own = new AbortController();
     const signal =
-      this.#signal === undefined ? own.signal : AbortSignal.any([this.#signal, own.signal]);
+      this._signal === undefined ? own.signal : AbortSignal.any([this._signal, own.signal]);
     let isDone = false;
     try {
-      yield* await this.#open(signal);
+      yield* await this._open(signal);
       isDone = true;
     } catch (e) {
       isDone = true;
@@ -91,22 +91,22 @@ class ReadStream implements GrpcStream {
 
 /** A gRPC transport of Connect over one HTTP/2 session per target. */
 class ConnectChannel implements GrpcChannel {
-  readonly #sessions: Http2SessionManager;
-  readonly #transport: Transport;
+  private readonly _sessions: Http2SessionManager;
+  private readonly _transport: Transport;
 
   constructor(target: string, options: ConnectClientOptions) {
     const baseUrl = `http://${target}`;
-    this.#sessions = new Http2SessionManager(baseUrl);
-    this.#transport = createGrpcTransport({
+    this._sessions = new Http2SessionManager(baseUrl);
+    this._transport = createGrpcTransport({
       ...options,
       baseUrl,
-      sessionManager: this.#sessions,
+      sessionManager: this._sessions,
     });
   }
 
   async unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply> {
     try {
-      const response = await this.#transport.unary(
+      const response = await this._transport.unary(
         method as DescMethodUnary,
         request.signal,
         request.timeoutMs,
@@ -121,7 +121,7 @@ class ConnectChannel implements GrpcChannel {
 
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream {
     return new ReadStream(
-      (signal) => this.#stream(method, signal, request, createAsyncIterable([message])),
+      (signal) => this._stream(method, signal, request, createAsyncIterable([message])),
       request.signal,
     );
   }
@@ -133,7 +133,7 @@ class ConnectChannel implements GrpcChannel {
   ): Promise<GrpcReply> {
     try {
       let last: Message | undefined;
-      for await (const message of await this.#stream(method, request.signal, request, messages)) {
+      for await (const message of await this._stream(method, request.signal, request, messages)) {
         last = message;
       }
       return { ok: true, message: last ?? create(method.output) };
@@ -148,23 +148,23 @@ class ConnectChannel implements GrpcChannel {
     request: GrpcCallRequest,
   ): GrpcStream {
     return new ReadStream(
-      (signal) => this.#stream(method, signal, request, messages),
+      (signal) => this._stream(method, signal, request, messages),
       request.signal,
     );
   }
 
   close(): void {
-    this.#sessions.abort();
+    this._sessions.abort();
   }
 
   /** Opens a streaming call of any kind and gives its answers. */
-  async #stream(
+  private async _stream(
     method: DescMethod,
     signal: AbortSignal | undefined,
     request: GrpcCallRequest,
     messages: AsyncIterable<Message>,
   ): Promise<AsyncIterable<Message>> {
-    const response = await this.#transport.stream(
+    const response = await this._transport.stream(
       method as DescMethodStreaming,
       signal,
       request.timeoutMs,
@@ -182,7 +182,7 @@ class ConnectChannel implements GrpcChannel {
  */
 export class ConnectClientProvider extends GrpcClientProvider<undefined> {
   readonly native = undefined;
-  readonly #options: ConnectClientOptions;
+  private readonly _options: ConnectClientOptions;
 
   /** The setup of a Connect client provider: `.connect(...)`, `.client(...)`, `.attach()`. */
   static create(name?: string): ConnectClientSetup {
@@ -193,11 +193,11 @@ export class ConnectClientProvider extends GrpcClientProvider<undefined> {
 
   protected constructor(name: string | undefined, options: Readonly<ConnectClientSetupOptions>) {
     super('connect', name, options.client);
-    this.#options = options.connect ?? {};
+    this._options = options.connect ?? {};
   }
 
   /** A gRPC transport of `target`, plaintext HTTP/2. */
   open(target: string): GrpcChannel {
-    return new ConnectChannel(target, this.#options);
+    return new ConnectChannel(target, this._options);
   }
 }

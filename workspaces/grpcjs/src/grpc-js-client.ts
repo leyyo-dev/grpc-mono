@@ -77,14 +77,15 @@ async function pump(call: Outgoing, messages: AsyncIterable<Message>): Promise<v
  */
 class ReadStream implements GrpcStream {
   failure: GrpcFailure | undefined;
-  readonly #open: () => ClientReadableStream<Message> | ClientDuplexStream<Message, Message>;
+  private readonly _open: () =>
+    ClientReadableStream<Message> | ClientDuplexStream<Message, Message>;
 
   constructor(open: () => ClientReadableStream<Message> | ClientDuplexStream<Message, Message>) {
-    this.#open = open;
+    this._open = open;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
-    const call = this.#open();
+    const call = this._open();
     let isDone = false;
     try {
       for await (const message of call as AsyncIterable<Message>) {
@@ -106,15 +107,15 @@ class ReadStream implements GrpcStream {
 
 /** One grpc-js client per target. */
 class GrpcJsChannel implements GrpcChannel {
-  readonly #client: Client;
+  private readonly _client: Client;
 
   constructor(target: string, options: ChannelOptions) {
-    this.#client = new Client(target, credentials.createInsecure(), options);
+    this._client = new Client(target, credentials.createInsecure(), options);
   }
 
   unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply> {
     return new Promise((resolve) => {
-      const call = this.#client.makeUnaryRequest<Message, Message>(
+      const call = this._client.makeUnaryRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
         deserializerOf(method),
@@ -129,7 +130,7 @@ class GrpcJsChannel implements GrpcChannel {
 
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream {
     return new ReadStream(() => {
-      const call = this.#client.makeServerStreamRequest<Message, Message>(
+      const call = this._client.makeServerStreamRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
         deserializerOf(method),
@@ -148,7 +149,7 @@ class GrpcJsChannel implements GrpcChannel {
     request: GrpcCallRequest,
   ): Promise<GrpcReply> {
     return new Promise((resolve) => {
-      const call = this.#client.makeClientStreamRequest<Message, Message>(
+      const call = this._client.makeClientStreamRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
         deserializerOf(method),
@@ -167,7 +168,7 @@ class GrpcJsChannel implements GrpcChannel {
     request: GrpcCallRequest,
   ): GrpcStream {
     return new ReadStream(() => {
-      const call = this.#client.makeBidiStreamRequest<Message, Message>(
+      const call = this._client.makeBidiStreamRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
         deserializerOf(method),
@@ -181,7 +182,7 @@ class GrpcJsChannel implements GrpcChannel {
   }
 
   close(): void {
-    this.#client.close();
+    this._client.close();
   }
 }
 
@@ -245,7 +246,7 @@ function cancelOn(request: GrpcCallRequest, call: { cancel(): void }): void {
  */
 export class GrpcJsClientProvider extends GrpcClientProvider<undefined> {
   readonly native = undefined;
-  readonly #options: ChannelOptions;
+  private readonly _options: ChannelOptions;
 
   /** The setup of a grpc-js client provider: `.grpcJs(...)`, `.client(...)`, `.attach()`. */
   static create(name?: string): GrpcJsClientSetup {
@@ -256,11 +257,11 @@ export class GrpcJsClientProvider extends GrpcClientProvider<undefined> {
 
   protected constructor(name: string | undefined, options: Readonly<GrpcJsClientSetupOptions>) {
     super('grpc-js', name, options.client);
-    this.#options = options.grpcJs ?? {};
+    this._options = options.grpcJs ?? {};
   }
 
   /** A grpc-js client of `target`, plaintext. */
   open(target: string): GrpcChannel {
-    return new GrpcJsChannel(target, this.#options);
+    return new GrpcJsChannel(target, this._options);
   }
 }

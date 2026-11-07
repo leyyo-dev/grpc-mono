@@ -135,7 +135,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     const implementation: UntypedServiceImplementation = {};
     for (const method of route.methods) {
       definition[method.localName] = definitionOf(method);
-      implementation[method.localName] = this.#handlerOf(route, method);
+      implementation[method.localName] = this._handlerOf(route, method);
     }
     this.native.addService(definition, implementation);
   }
@@ -172,29 +172,29 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
   }
 
   /** The grpc-js handler of a method, by its kind. */
-  #handlerOf(route: GrpcServiceRoute, method: DescMethod): UntypedHandleCall {
+  private _handlerOf(route: GrpcServiceRoute, method: DescMethod): UntypedHandleCall {
     switch (method.methodKind) {
       case 'unary':
         return (call: ServerUnaryCall<Message, Message>, callback: sendUnaryData<Message>) => {
-          void this.#answer(route, method, call, { message: call.request }, callback);
+          void this._answer(route, method, call, { message: call.request }, callback);
         };
       case 'client_streaming':
         return (call: ServerReadableStream<Message, Message>, callback: sendUnaryData<Message>) => {
-          void this.#answer(route, method, call, { messages: requestsOf(call) }, callback);
+          void this._answer(route, method, call, { messages: requestsOf(call) }, callback);
         };
       case 'server_streaming':
         return (call: ServerWritableStream<Message, Message>) => {
-          void this.#write(route, method, call, { message: call.request });
+          void this._write(route, method, call, { message: call.request });
         };
       case 'bidi_streaming':
         return (call: ServerDuplexStream<Message, Message>) => {
-          void this.#write(route, method, call, { messages: requestsOf(call) });
+          void this._write(route, method, call, { messages: requestsOf(call) });
         };
     }
   }
 
   /** Runs the call and answers it once. */
-  async #answer(
+  private async _answer(
     route: GrpcServiceRoute,
     method: DescMethod,
     call: AnyServerCall,
@@ -212,7 +212,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
   }
 
   /** Runs the call and writes its messages as they come, waiting when the client is slow. */
-  async #write(
+  private async _write(
     route: GrpcServiceRoute,
     method: DescMethod,
     call: ServerWritableStream<Message, Message> | ServerDuplexStream<Message, Message>,

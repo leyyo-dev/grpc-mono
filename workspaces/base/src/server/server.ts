@@ -150,10 +150,10 @@ type Within = <T>(fn: () => Promise<T>) => Promise<T>;
  */
 class OutputStream implements GrpcStream {
   failure: GrpcFailure | undefined;
-  readonly #source: AsyncIterable<unknown>;
-  readonly #method: DescMethod;
-  readonly #signal: AbortSignal;
-  readonly #within: Within;
+  private readonly _source: AsyncIterable<unknown>;
+  private readonly _method: DescMethod;
+  private readonly _signal: AbortSignal;
+  private readonly _within: Within;
   private readonly _ended: (code: number) => void;
 
   constructor(
@@ -163,18 +163,18 @@ class OutputStream implements GrpcStream {
     within: Within,
     ended: (code: number) => void,
   ) {
-    this.#source = source;
-    this.#method = method;
-    this.#signal = signal;
-    this.#within = within;
+    this._source = source;
+    this._method = method;
+    this._signal = signal;
+    this._within = within;
     this._ended = ended;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
-    const iterator = this.#source[Symbol.asyncIterator]();
+    const iterator = this._source[Symbol.asyncIterator]();
     let isDone = false;
     try {
-      while (!this.#signal.aborted) {
+      while (!this._signal.aborted) {
         let message: Message;
         // Only the handler's errors end the stream with a failure; an error the provider throws
         // in (a destroyed stream) stops the handler below.
@@ -184,10 +184,10 @@ class OutputStream implements GrpcStream {
             isDone = true;
             return;
           }
-          message = messageTool.restore(this.#method.output, next.value);
+          message = messageTool.restore(this._method.output, next.value);
         } catch (e) {
           isDone = true;
-          this.failure = await this.#within(() => Promise.resolve(failureOf(e, false)));
+          this.failure = await this._within(() => Promise.resolve(failureOf(e, false)));
           return;
         }
         yield message;
@@ -198,7 +198,7 @@ class OutputStream implements GrpcStream {
       }
       const code = this.failure?.code ?? (isDone ? 0 : 1);
       this._ended(code);
-      await this.#within(() => {
+      await this._within(() => {
         grpcCall.set('status', code);
         return Promise.resolve();
       });
@@ -230,20 +230,20 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
  * runs the handler and turns its answer, its messages or its error into the reply.
  */
 export class GrpcServer {
-  #provider: GrpcServerProvider | undefined;
-  #served = new Map<string, Served>();
-  #address: GrpcAddress | undefined;
+  private _provider: GrpcServerProvider | undefined;
+  private _served = new Map<string, Served>();
+  private _address: GrpcAddress | undefined;
   // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
   private _closing = new AbortController();
 
   /** The paths served, e.g. `/orders.v1.OrderService/GetOrder`. */
   get paths(): readonly string[] {
-    return [...this.#served.keys()];
+    return [...this._served.keys()];
   }
 
   /** Where the server listens, once it does. */
   get address(): GrpcAddress | undefined {
-    return this.#address;
+    return this._address;
   }
 
   /**
@@ -275,9 +275,9 @@ export class GrpcServer {
       for (const entry of registry.decoratorsOf(cls, { def: methodDef })) {
         const member = entry.member ?? '';
         const target = `${cls.name}.${member}`;
-        const method = this.#methodOf(service, entry.options as string, target);
+        const method = this._methodOf(service, entry.options as string, target);
         const path = `/${service.typeName}/${method.name}`;
-        const other = this.#served.get(path);
+        const other = this._served.get(path);
         if (other !== undefined) {
           throw setupError(
             'leyyo.grpc.duplicate-method',
@@ -285,7 +285,7 @@ export class GrpcServer {
             { path, targets: [other.target, target] },
           );
         }
-        this.#served.set(path, { method, plan: compileHandler(cls, member, compile), target });
+        this._served.set(path, { method, plan: compileHandler(cls, member, compile), target });
         const found = services.get(service.typeName) ?? { service, methods: [] };
         found.methods.push(method);
         services.set(service.typeName, found);
@@ -295,7 +295,7 @@ export class GrpcServer {
       server.addService({
         service,
         methods,
-        handle: (method, call) => this.#handle(method, call),
+        handle: (method, call) => this._handle(method, call),
       });
     }
     this._closing = new AbortController();
@@ -307,42 +307,42 @@ export class GrpcServer {
     if (server.health && !services.has(health.service.typeName)) {
       server.addService(health);
     }
-    this.#provider = server;
+    this._provider = server;
     logger.named('leyyo.grpc.GrpcServer').info('grpc server mounted', {
       provider: server.label,
-      methods: this.#served.size,
+      methods: this._served.size,
     });
     return server;
   }
 
   /** Starts listening, once mounted; `undefined` without a provider. */
   async listen(): Promise<GrpcAddress | undefined> {
-    if (this.#provider === undefined) {
+    if (this._provider === undefined) {
       return undefined;
     }
-    this.#address = await this.#provider.listen();
-    logger.named('leyyo.grpc.GrpcServer').info('grpc server listening', { ...this.#address });
-    return this.#address;
+    this._address = await this._provider.listen();
+    logger.named('leyyo.grpc.GrpcServer').info('grpc server listening', { ...this._address });
+    return this._address;
   }
 
   /** Stops taking calls and waits for the running ones. */
   async close(): Promise<void> {
     this._closing.abort();
-    await this.#provider?.close();
-    this.#provider = undefined;
-    this.#address = undefined;
+    await this._provider?.close();
+    this._provider = undefined;
+    this._address = undefined;
   }
 
   /** Forgets the handlers. Only for tests. */
   $testReset(): void {
     this._closing = new AbortController();
-    this.#provider = undefined;
-    this.#served = new Map();
-    this.#address = undefined;
+    this._provider = undefined;
+    this._served = new Map();
+    this._address = undefined;
   }
 
   /** The method of `service` that a handler serves. */
-  #methodOf(service: DescService, name: string, target: string): DescMethod {
+  private _methodOf(service: DescService, name: string, target: string): DescMethod {
     const method = service.method[name];
     if (method === undefined) {
       throw setupError(
@@ -358,7 +358,7 @@ export class GrpcServer {
    * Runs the handler of a call in a context of its own, with the call fields written, and turns
    * its result into the reply: its answer, its messages (a stream) or its error.
    */
-  async #handle(method: DescMethod, inbound: GrpcInbound): Promise<GrpcOutcome> {
+  private async _handle(method: DescMethod, inbound: GrpcInbound): Promise<GrpcOutcome> {
     const started = performance.now();
     const handled = (code: number): void => {
       grpcMetrics.handled(
@@ -369,7 +369,7 @@ export class GrpcServer {
       );
     };
     const path = `/${method.parent.typeName}/${method.name}`;
-    const served = this.#served.get(path);
+    const served = this._served.get(path);
     const given = correlation.fromHeaders(inbound.metadata);
     const call: GrpcCall = {
       service: method.parent.typeName,
@@ -390,7 +390,7 @@ export class GrpcServer {
           method: method.name,
           type: TYPES[method.methodKind],
         });
-        const outcome = await this.#run(served, method, inbound, call, path, handled);
+        const outcome = await this._run(served, method, inbound, call, path, handled);
         if (!('stream' in outcome)) {
           const code = outcome.ok ? 0 : outcome.failure.code;
           grpcCall.set('status', code);
@@ -402,7 +402,7 @@ export class GrpcServer {
     );
   }
 
-  async #run(
+  private async _run(
     served: Served | undefined,
     method: DescMethod,
     inbound: GrpcInbound,
@@ -411,7 +411,7 @@ export class GrpcServer {
     handled: (code: number) => void,
   ): Promise<GrpcOutcome> {
     if (served === undefined) {
-      return this.#failed(setupError('leyyo.grpc.not-mounted', `${path} is not mounted`));
+      return this._failed(setupError('leyyo.grpc.not-mounted', `${path} is not mounted`));
     }
     const result = await served.plan.invoke(inbound.messages ?? inbound.message, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
@@ -423,7 +423,7 @@ export class GrpcServer {
       method.methodKind === 'server_streaming' || method.methodKind === 'bidi_streaming';
     const { stream } = result;
     if (isStreaming !== (stream !== undefined)) {
-      return this.#failed(
+      return this._failed(
         setupError(
           'leyyo.grpc.wrong-answer',
           isStreaming
@@ -443,11 +443,11 @@ export class GrpcServer {
     try {
       return { ok: true, message: messageTool.restore(method.output, result.body) };
     } catch (e) {
-      return this.#failed(e);
+      return this._failed(e);
     }
   }
 
-  #failed(thrown: unknown): GrpcOutcome {
+  private _failed(thrown: unknown): GrpcOutcome {
     return { ok: false, failure: failureOf(thrown, true) };
   }
 }

@@ -67,9 +67,9 @@ function textOf(headers: Headers): Record<string, string> {
  */
 export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   readonly native: Http2Server;
-  readonly #routes: ((router: ConnectRouter) => void)[] = [];
-  readonly #sessions = new Set<ServerHttp2Session>();
-  readonly #options: ConnectServerOptions;
+  private readonly _routes: ((router: ConnectRouter) => void)[] = [];
+  private readonly _sessions = new Set<ServerHttp2Session>();
+  private readonly _options: ConnectServerOptions;
 
   /** The setup of a Connect server: `.connect(...)`, `.grpc(...)`, `.attach()`. */
   static create(name?: string): ConnectServerSetup {
@@ -89,11 +89,11 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
           options: overridden,
         });
     }
-    this.#options = given;
+    this._options = given;
     this.native = createServer();
     this.native.on('session', (session) => {
-      this.#sessions.add(session);
-      session.once('close', () => this.#sessions.delete(session));
+      this._sessions.add(session);
+      session.once('close', () => this._sessions.delete(session));
     });
   }
 
@@ -101,9 +101,9 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   addService(route: GrpcServiceRoute): void {
     const implementation: Record<string, MethodHandler> = {};
     for (const method of route.methods) {
-      implementation[method.localName] = this.#handlerOf(route, method);
+      implementation[method.localName] = this._handlerOf(route, method);
     }
-    this.#routes.push((router) => {
+    this._routes.push((router) => {
       // The handlers take and give the messages of their method; Connect checks nothing more.
       router.service(
         route.service,
@@ -117,11 +117,11 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
     this.native.on(
       'request',
       connectNodeAdapter({
-        ...this.#options,
+        ...this._options,
         readMaxBytes: this.maxReceiveMessageBytes,
         writeMaxBytes: this.maxSendMessageBytes,
         routes: (router) => {
-          for (const route of this.#routes) {
+          for (const route of this._routes) {
             route(router);
           }
         },
@@ -140,7 +140,7 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   close(): Promise<void> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        for (const session of this.#sessions) {
+        for (const session of this._sessions) {
           session.destroy();
         }
       }, this.drainTimeoutMs);
@@ -148,14 +148,14 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
         clearTimeout(timer);
         resolve();
       });
-      for (const session of this.#sessions) {
+      for (const session of this._sessions) {
         session.close();
       }
     });
   }
 
   /** The Connect handler of a method, by its kind. */
-  #handlerOf(route: GrpcServiceRoute, method: DescMethod): MethodHandler {
+  private _handlerOf(route: GrpcServiceRoute, method: DescMethod): MethodHandler {
     const isStreamIn =
       method.methodKind === 'client_streaming' || method.methodKind === 'bidi_streaming';
     const isStreamOut =
@@ -163,13 +163,13 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
     const inputOf = (request: Message & AsyncIterable<Message>) =>
       isStreamIn ? { messages: request } : { message: request };
     if (isStreamOut) {
-      return (request, context) => this.#write(route, method, inputOf(request), context);
+      return (request, context) => this._write(route, method, inputOf(request), context);
     }
-    return (request, context) => this.#answer(route, method, inputOf(request), context);
+    return (request, context) => this._answer(route, method, inputOf(request), context);
   }
 
   /** Runs the call and gives its answer. */
-  async #answer(
+  private async _answer(
     route: GrpcServiceRoute,
     method: DescMethod,
     input: Pick<GrpcInbound, 'message' | 'messages'>,
@@ -196,7 +196,7 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
    * Runs the call and gives its messages as they come, then the error it ended with.
    * @yields {Message} each answer, as the handler gives it.
    */
-  async *#write(
+  private async *_write(
     route: GrpcServiceRoute,
     method: DescMethod,
     input: Pick<GrpcInbound, 'message' | 'messages'>,
