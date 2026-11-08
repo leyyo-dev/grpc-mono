@@ -1,3 +1,5 @@
+import { testResets } from '@leyyo/core';
+
 /** A counter of `@leyyo/app-infra`, as far as the gRPC server uses it. */
 interface MetricCounter {
   inc(labels: Readonly<Record<string, string>>, value?: number): void;
@@ -73,3 +75,8 @@ class GrpcMetricsImpl implements GrpcMetrics {
 
 /** The metrics of the gRPC server of the process. */
 export const grpcMetrics: GrpcMetrics = new GrpcMetricsImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.grpc.metrics', () => {
+  grpcMetrics.$testReset();
+});

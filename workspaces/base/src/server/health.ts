@@ -7,6 +7,7 @@ import {
 } from '../gen/grpc/health/v1/health_pb.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import type { GrpcInbound, GrpcOutcome, GrpcServiceRoute } from './provider.ts';
+import { testResets } from '@leyyo/core';
 
 /** The part of `health` of `@leyyo/app-infra` the gRPC health service reads. */
 export interface HealthReporter {
@@ -176,3 +177,8 @@ class GrpcHealthImpl implements GrpcHealth {
 
 /** The gRPC health service of the process. */
 export const grpcHealth: GrpcHealth = new GrpcHealthImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.grpc.health', () => {
+  grpcHealth.$testReset();
+});

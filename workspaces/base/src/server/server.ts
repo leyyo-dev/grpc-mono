@@ -21,6 +21,7 @@ import {
   stereotypes,
   toErrorResult,
   token,
+  testResets,
 } from '@leyyo/core';
 import { grpcMetrics } from '../metrics.ts';
 import { messageTool } from '../wire/message.ts';
@@ -454,6 +455,12 @@ export class GrpcServer {
 
 /** The gRPC server of the process. */
 export const grpcServer = new GrpcServer();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.grpc.server', async () => {
+  await grpcServer.close();
+  grpcServer.$testReset();
+});
 
 /**
  * Puts the gRPC server into the lifecycle: the controllers are mounted and the server listens

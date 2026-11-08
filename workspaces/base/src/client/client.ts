@@ -21,6 +21,7 @@ import {
   provider,
   reviveError,
   setupError,
+  testResets,
 } from '@leyyo/core';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
@@ -425,6 +426,11 @@ const pool = new GrpcClientPoolImpl();
 
 /** The gRPC clients of the process: `grpcClients.get('orders')`. */
 export const grpcClients: GrpcClientPool = pool;
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.grpc.clients', () => {
+  grpcClients.$testReset();
+});
 
 /** Creates the client from what its setup collected; `GrpcClient.create` passes a closure. */
 type ClientFactory = <S extends DescService>(
