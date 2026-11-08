@@ -335,7 +335,7 @@ export class GrpcClient<S extends DescService = DescService> {
 /** The clients of the process, by name. */
 export interface GrpcClientPool {
   /**
-   * The client of the name (`default` when none is given).
+   * The client of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.grpc.client.not-found` when there is none.
    */
   get(name?: string): GrpcClient;
@@ -352,7 +352,7 @@ class GrpcClientPoolImpl implements GrpcClientPool {
   private readonly _clients = new Map<string, GrpcClient>();
   private readonly _pending = new Set<object>();
 
-  get(name = 'default'): GrpcClient {
+  get(name = 'main'): GrpcClient {
     const found = this._clients.get(name);
     if (found === undefined) {
       throw new DeveloperError('leyyo.grpc.client.not-found', 'No gRPC client of this name', {
@@ -362,7 +362,7 @@ class GrpcClientPoolImpl implements GrpcClientPool {
     return found;
   }
 
-  find(name = 'default'): GrpcClient | undefined {
+  find(name = 'main'): GrpcClient | undefined {
     return this._clients.get(name);
   }
 
@@ -487,14 +487,14 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     this._assertOpen();
     attachGuard.check({
       kind: 'grpc-client',
-      name: this._name ?? 'default',
+      name: this._name ?? 'main',
       owner: '@leyyo/grpc',
     });
     if (this._service === undefined || this._target === undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-options',
         'A gRPC client needs .service(...) and .target(...)',
-        { name: this._name ?? 'default' },
+        { name: this._name ?? 'main' },
       );
     }
     if (!TARGET.test(this._target)) {
@@ -506,7 +506,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     }
     this._isUsed = true;
     const client = this._create(
-      this._name ?? 'default',
+      this._name ?? 'main',
       this._service as S,
       this._target,
       this._config ?? {},
