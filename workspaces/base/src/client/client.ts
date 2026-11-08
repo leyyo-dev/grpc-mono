@@ -401,16 +401,13 @@ class GrpcClientPoolImpl implements GrpcClientPool {
   }
 
   /**
-   * Stops the start when a setup was never attached, or clients have no provider.
-   * @throws {DeveloperError} `leyyo.grpc.client.not-attached`, `leyyo.grpc.client.no-provider`.
+   * Attaches every setup left without `.attach()`, then stops the start when clients have no
+   * provider.
+   * @throws {DeveloperError} the errors of `attach()`, `leyyo.grpc.client.no-provider`.
    */
   verify(): void {
-    if (this._pending.size > 0) {
-      throw setupError(
-        'leyyo.grpc.client.not-attached',
-        'A gRPC client setup was created but never attached',
-        { count: this._pending.size },
-      );
+    for (const setup of [...this._pending]) {
+      (setup as { attach(): unknown }).attach();
     }
     if (this._clients.size > 0 && provider.find(GrpcClientProvider) === undefined) {
       throw setupError(
@@ -456,6 +453,11 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
   constructor(name: string | undefined, create: ClientFactory) {
     this._name = name;
     this._create = create;
+    attachGuard.check({
+      kind: 'grpc-client',
+      name: name ?? 'main',
+      owner: '@leyyo/grpc',
+    });
     pool.track(this);
   }
 
