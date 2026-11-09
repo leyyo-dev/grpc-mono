@@ -92,7 +92,10 @@ const controllerDef = builtin('leyyo.grpc.GrpcController', () =>
         throw setupError(
           'leyyo.grpc.invalid-service',
           '@GrpcController takes the generated service, e.g. @GrpcController(OrderService)',
-          {},
+          {
+            hint: '@GrpcController serves the methods of one gRPC service, described by the service descriptor protobuf-es generates from the .proto.',
+            fix: 'Pass the generated service, not its schema, a message or a string: @GrpcController(OrderService), with OrderService imported from the *_pb.ts file protobuf-es generated.',
+          },
         );
       }
     },
@@ -108,7 +111,11 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
         throw setupError(
           'leyyo.grpc.invalid-method',
           `@GrpcMethod takes the method's name in the generated service, e.g. 'getOrder': '${name}'`,
-          { method: name },
+          {
+            method: name,
+            hint: "@GrpcMethod names the method as the generated service has it: lowerCamelCase ('getOrder' for rpc GetOrder).",
+            fix: "Write the method's name in lowerCamelCase, e.g. @GrpcMethod('getOrder'), as it appears in OrderService.method.",
+          },
         );
       }
     },
@@ -263,7 +270,11 @@ export class GrpcServer {
         throw setupError(
           'leyyo.grpc.no-server',
           'There are gRPC controllers but no gRPC server; attach one, e.g. GrpcJsServerProvider.create().attach()',
-          { controllers: controllers.map((c) => c.name) },
+          {
+            controllers: controllers.map((c) => c.name),
+            hint: 'Controllers are served by the provider of the grpc-server area (grpc-js or Connect); without one nothing listens.',
+            fix: 'Install a provider package and set it up once at the start of the application:\nGrpcJsServerProvider.create().grpc({ port: 50051 }).attach(); (@leyyo/grpc-grpcjs)\nConnectServerProvider.create().grpc({ port: 50051 }).attach(); (@leyyo/grpc-connect)',
+          },
         );
       }
       return undefined;
@@ -283,7 +294,12 @@ export class GrpcServer {
           throw setupError(
             'leyyo.grpc.duplicate-method',
             `The method ${path} is served by both ${other.target} and ${target}`,
-            { path, targets: [other.target, target] },
+            {
+              path,
+              targets: [other.target, target],
+              hint: 'Each gRPC method is served by exactly one handler; with two the server could not pick one.',
+              fix: `Keep @GrpcMethod for ${path} on one of ${other.target} and ${target}; remove it from the other, or point it at another method of the service.`,
+            },
           );
         }
         this._served.set(path, { method, plan: compileHandler(cls, member, compile), target });
@@ -349,7 +365,13 @@ export class GrpcServer {
       throw setupError(
         'leyyo.grpc.unknown-method',
         `${target} serves '${name}', which ${service.typeName} does not have`,
-        { service: service.typeName, method: name, target },
+        {
+          service: service.typeName,
+          method: name,
+          target,
+          hint: `@GrpcMethod names a method of the service of its @GrpcController (${service.typeName}).`,
+          fix: `Use a method name of ${service.typeName} in lowerCamelCase (see ${service.typeName}.method), or move ${target} to the controller of the service that has it; regenerate the code when the .proto changed.`,
+        },
       );
     }
     return method;
@@ -412,7 +434,12 @@ export class GrpcServer {
     handled: (code: number) => void,
   ): Promise<GrpcOutcome> {
     if (served === undefined) {
-      return this._failed(setupError('leyyo.grpc.not-mounted', `${path} is not mounted`));
+      return this._failed(
+        setupError('leyyo.grpc.not-mounted', `${path} is not mounted`, {
+          hint: 'The server only routes the methods GrpcServerHost mounted to it, so an application cannot cause this; it is an internal check.',
+          fix: 'This is a bug of leyyo; report it with the stack.',
+        }),
+      );
     }
     const result = await served.plan.invoke(inbound.messages ?? inbound.message, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
@@ -430,7 +457,14 @@ export class GrpcServer {
           isStreaming
             ? `${served.target} serves the streaming ${path}; return an AsyncIterable (an async function*)`
             : `${served.target} serves ${path}, which answers once; return a message, not an AsyncIterable`,
-          { path, target: served.target },
+          {
+            path,
+            target: served.target,
+            hint: 'A streaming method answers with a stream of messages (an AsyncIterable); a unary or client-streaming one answers once, with one message.',
+            fix: isStreaming
+              ? `Write ${served.target} as an async generator (async *method(input) { yield message; }).`
+              : `Return one message (or a Promise of it) from ${served.target}, not an async generator.`,
+          },
         ),
       );
     }

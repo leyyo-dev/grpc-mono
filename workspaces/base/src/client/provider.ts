@@ -91,7 +91,12 @@ export function checkTimeout(timeoutMs: number | undefined): void {
     throw new DeveloperError(
       'leyyo.grpc.client.invalid-options',
       'timeoutMs must be a positive whole number of milliseconds',
-      { option: 'timeoutMs', value: timeoutMs },
+      {
+        option: 'timeoutMs',
+        value: timeoutMs,
+        hint: 'timeoutMs is the deadline of a call in whole milliseconds above zero; 0, a negative number or a fraction cannot limit a call.',
+        fix: "Give a positive integer, e.g. { timeoutMs: 5_000 }, on the call, on .options(...) of the client setup or on the provider's .client(...); leave it out to use the next level's value.",
+      },
     );
   }
 }

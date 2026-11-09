@@ -103,7 +103,11 @@ function checkMetadata(metadata: Readonly<Record<string, string>> | undefined): 
       throw new DeveloperError(
         'leyyo.grpc.client.invalid-metadata',
         `Metadata keys are lower case, never -bin or grpc- ones: '${key}'`,
-        { key },
+        {
+          key,
+          hint: 'gRPC metadata keys are lower-case ASCII; -bin keys carry binary values and grpc- keys belong to the protocol, so neither is set by hand.',
+          fix: "Write the key in lower case with letters, digits, '.', '_' or '-', e.g. metadata: { 'tenant-id': tenantId }; the correlation id and the baggage are added by the client, never in metadata.",
+        },
       );
     }
   }
@@ -249,7 +253,13 @@ export class GrpcClient<S extends DescService = DescService> {
       throw new DeveloperError(
         'leyyo.grpc.client.unknown-method',
         `${this.service.typeName} has no ${KINDS[kind]} method '${name}'`,
-        { service: this.service.typeName, method: name, kind: KINDS[kind] },
+        {
+          service: this.service.typeName,
+          method: name,
+          kind: KINDS[kind],
+          hint: `Each call method sends one kind of gRPC method (call: unary, callServerStream: server-streaming, ...), by its name in the generated ${this.service.typeName}.`,
+          fix: `Use the name of the method as the generated service has it (lowerCamelCase, e.g. 'getOrder') with the call method of its kind: call(...) for unary, callServerStream(...) for server-streaming, and so on; regenerate the code when the .proto changed.`,
+        },
       );
     }
     checkTimeout(options.timeoutMs);
@@ -260,7 +270,11 @@ export class GrpcClient<S extends DescService = DescService> {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-timeout',
         'Give a timeoutMs to the call, the client or the provider',
-        { client: this.name },
+        {
+          client: this.name,
+          hint: 'Every gRPC call carries a deadline, so a call never hangs; it is taken from the call, then the client, then the provider of the grpc-client area.',
+          fix: `Give it at one of the levels:\nclient.call('getOrder', input, { timeoutMs: 5_000 })\nGrpcClient.create('${this.name}').service(OrderService).target('orders-service:50051').options({ timeoutMs: 5_000 })\nGrpcJsClientProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)`,
+        },
       );
     }
     const metadata: Record<string, string> = { ...this._config.metadata, ...options.metadata };
@@ -358,6 +372,8 @@ class GrpcClientPoolImpl implements GrpcClientPool {
     if (found === undefined) {
       throw new DeveloperError('leyyo.grpc.client.not-found', 'No gRPC client of this name', {
         name,
+        hint: 'grpcClients holds the clients the application set up with GrpcClient.create(...); a package that is given a client by name looks it up there.',
+        fix: `Set up a client with that name at the start of the application:\nGrpcClient.create(${name === 'main' ? '' : `'${name}'`}).service(OrderService).target('orders-service:50051');\nor pass the name of a client that is set up.`,
       });
     }
     return found;
@@ -394,7 +410,11 @@ class GrpcClientPoolImpl implements GrpcClientPool {
       throw new DeveloperError(
         'leyyo.grpc.client.duplicate-name',
         'A gRPC client of this name is already attached',
-        { name: client.name },
+        {
+          name: client.name,
+          hint: 'grpcClients keeps one client per name, so a package given the name always finds the same client.',
+          fix: "Give each client its own name: GrpcClient.create('orders-admin').service(...).target(...); set up a client once and reuse it through grpcClients.get(name).",
+        },
       );
     }
     this._clients.set(client.name, client);
@@ -413,7 +433,11 @@ class GrpcClientPoolImpl implements GrpcClientPool {
       throw setupError(
         'leyyo.grpc.client.no-provider',
         'There are gRPC clients but no gRPC client provider; attach one, e.g. GrpcJsClientProvider.create().attach()',
-        { clients: [...this._clients.keys()] },
+        {
+          clients: [...this._clients.keys()],
+          hint: 'Clients send their calls through the provider of the grpc-client area (grpc-js or Connect); without one no call can go out.',
+          fix: 'Install a provider package and set it up once at the start of the application:\nGrpcJsClientProvider.create().client({ timeoutMs: 5_000 }).attach(); (@leyyo/grpc-grpcjs)\nConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach(); (@leyyo/grpc-connect)',
+        },
       );
     }
   }
@@ -439,7 +463,8 @@ type ClientFactory = <S extends DescService>(
 
 /**
  * The setup of a gRPC client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. Each
- * method is called at most once; a setup is attached once, and one never attached stops the start.
+ * method is called at most once; a setup is attached once, and one left without `.attach()` is
+ * attached at the start.
  */
 export class GrpcTargetSetup<S extends DescService = DescService> {
   private readonly _name: string | undefined;
@@ -502,14 +527,22 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-options',
         'A gRPC client needs .service(...) and .target(...)',
-        { name: this._name ?? 'main' },
+        {
+          name: this._name ?? 'main',
+          hint: 'A client calls the methods of one generated service on one target, so both are needed to create it.',
+          fix: `Give both on the setup: GrpcClient.create(${this._name === undefined ? '' : `'${this._name}'`}).service(OrderService).target('orders-service:50051'), the target from the config of the environment.`,
+        },
       );
     }
     if (!TARGET.test(this._target)) {
       throw new DeveloperError(
         'leyyo.grpc.client.invalid-target',
         `The target is host:port, e.g. 'orders-service:50051': '${this._target}'`,
-        { target: this._target },
+        {
+          target: this._target,
+          hint: 'The channel is opened to host:port (an IPv6 host in brackets); a scheme, a path or a missing port cannot be dialed.',
+          fix: "Give the target without a scheme or a path: .target('orders-service:50051') or .target('[::1]:50051'), e.g. from the config of the environment.",
+        },
       );
     }
     this._isUsed = true;
@@ -529,7 +562,11 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       throw new DeveloperError(
         'leyyo.grpc.client.repeated-option',
         `.${method}() can be called once on a gRPC client setup`,
-        { method },
+        {
+          method,
+          hint: 'Each setup method sets one part of the client; a second call would silently replace the first.',
+          fix: `Call .${method}(...) once with all its values; for a second client start a new setup: GrpcClient.create('other-name').`,
+        },
       );
     }
   }
@@ -539,6 +576,10 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       throw new DeveloperError(
         'leyyo.grpc.client.attached',
         'This gRPC client setup is already attached; create a new one',
+        {
+          hint: 'A setup creates one client at attach(); after it, its methods and attach() no longer reach anything.',
+          fix: "Set .service(...), .target(...) and .options(...) before attach(), and start a new setup for another client: GrpcClient.create('other-name').",
+        },
       );
     }
   }
@@ -552,7 +593,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
 export class GrpcClientHost {
   /**
    * Checks the setups and the provider.
-   * @throws {DeveloperError} `leyyo.grpc.client.not-attached`, `leyyo.grpc.client.no-provider`.
+   * @throws {DeveloperError} `leyyo.grpc.client.no-provider`.
    */
   @OnBootstrap()
   verify(): void {

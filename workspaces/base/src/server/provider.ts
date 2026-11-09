@@ -85,7 +85,12 @@ function positive(option: string, value: number | undefined, min = 1): number | 
     throw new DeveloperError(
       'leyyo.grpc.invalid-options',
       `${option} must be a whole number of at least ${String(min)}`,
-      { option, value },
+      {
+        option,
+        value,
+        hint: `${option} is a whole number of at least ${String(min)} (ports, byte limits and milliseconds have no fractions).`,
+        fix: `Give ${option} as a whole number in .grpc({ ${option}: ... }) of the server setup, e.g. GrpcJsServerProvider.create().grpc({ port: 50051 }), or leave it out for the default.`,
+      },
     );
   }
   return value;
@@ -117,6 +122,8 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
       throw new DeveloperError('leyyo.grpc.invalid-options', 'port must be at most 65535', {
         option: 'port',
         value: port,
+        hint: 'A TCP port is 0 to 65535; 0 lets the system pick a free one.',
+        fix: 'Give a port from 0 to 65535: GrpcJsServerProvider.create().grpc({ port: 50051 }), or leave port out for 50051.',
       });
     }
     this.port = port;
