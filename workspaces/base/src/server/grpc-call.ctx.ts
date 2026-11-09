@@ -21,9 +21,9 @@ export interface GrpcCallFields {
 export const grpcCall: AslRuleSet<GrpcCallFields> = defineAslRules<GrpcCallFields>(
   FQN.of('GrpcCall'),
   {
-    service: { type: 'text', kinds: ['grpc'] },
-    method: { type: 'text', kinds: ['grpc'] },
+    service: { type: 'text', kinds: ['grpc'], attribute: 'rpc.service' },
+    method: { type: 'text', kinds: ['grpc'], attribute: 'rpc.method' },
     type: { type: 'text', kinds: ['grpc'] },
-    status: { type: 'integer', kinds: ['grpc'] },
+    status: { type: 'integer', kinds: ['grpc'], attribute: 'rpc.grpc.status_code' },
   },
 );
