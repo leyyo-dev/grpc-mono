@@ -9,5 +9,3 @@
 - [9][low] Add the gRPC port to the Kubernetes yaml and the gateway (the devops topic).
 - [12][np] Fill `peer` of `GRPC_CALL` with Connect (its handler context does not give the
   client's address).
-- [13][low] Add `grpc-server` and `grpc-client` to `BUILTIN_PROVIDER_AREAS` of `@leyyo/core`
-  (leyyo/common-mono).
