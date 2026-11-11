@@ -1,3 +1,4 @@
+import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { GrpcFailure } from '../wire/status.ts';
@@ -61,6 +62,11 @@ export interface GrpcServerOptions {
    * Kubernetes `grpc:` probes; `true` by default.
    */
   readonly health?: boolean;
+  /**
+   * TLS for a server that takes calls from outside the cluster: its certificate and key, and `ca`
+   * with `isClientCertRequired` for mutual TLS. Plaintext without it (TLS ends before the service).
+   */
+  readonly tls?: GrpcTls;
 }
 
 /** Options a gRPC server setup collects, by setup method. */
@@ -110,10 +116,12 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly drainTimeoutMs: number;
   /** Whether the server answers `grpc.health.v1.Health`. */
   readonly health: boolean;
+  /** The TLS of the server; plaintext without it. */
+  readonly tls: GrpcTls | undefined;
 
   /**
    * Takes the technology, the name and the options every gRPC server shares.
-   * @throws {DeveloperError} `leyyo.grpc.invalid-options`.
+   * @throws {DeveloperError} `leyyo.grpc.invalid-options`, `leyyo.grpc.invalid-tls`.
    */
   protected constructor(tech: string, name: string | undefined, options: GrpcServerOptions = {}) {
     super(tech, name);
@@ -134,6 +142,10 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
       positive('maxSendMessageBytes', options.maxSendMessageBytes) ?? 4_194_304;
     this.drainTimeoutMs = positive('drainTimeoutMs', options.drainTimeoutMs, 0) ?? 10_000;
     this.health = options.health ?? true;
+    if (options.tls !== undefined) {
+      grpcTlsTool.check(options.tls, 'server');
+    }
+    this.tls = options.tls;
   }
 
   /** Serves a service; called for every service before `listen`. */

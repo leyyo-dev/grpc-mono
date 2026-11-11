@@ -11,6 +11,7 @@ import {
   type GrpcFailure,
   type GrpcReply,
   type GrpcStream,
+  type GrpcTls,
 } from '@leyyo/grpc';
 import {
   Client,
@@ -109,8 +110,26 @@ class ReadStream implements GrpcStream {
 class GrpcJsChannel implements GrpcChannel {
   private readonly _client: Client;
 
-  constructor(target: string, options: ChannelOptions) {
-    this._client = new Client(target, credentials.createInsecure(), options);
+  constructor(target: string, options: ChannelOptions, tls?: GrpcTls | true) {
+    if (tls === undefined) {
+      this._client = new Client(target, credentials.createInsecure(), options);
+      return;
+    }
+    const given = tls === true ? {} : tls;
+    const pem = (text: string | undefined): Buffer | null =>
+      text === undefined ? null : Buffer.from(text);
+    this._client = new Client(
+      target,
+      credentials.createSsl(pem(given.ca), pem(given.key), pem(given.cert)),
+      given.serverName === undefined
+        ? options
+        : {
+            ...options,
+            // The name the server certificate is checked against, and the authority sent.
+            'grpc.ssl_target_name_override': given.serverName,
+            'grpc.default_authority': given.serverName,
+          },
+    );
   }
 
   unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply> {
@@ -260,8 +279,8 @@ export class GrpcJsClientProvider extends GrpcClientProvider<undefined> {
     this._options = options.grpcJs ?? {};
   }
 
-  /** A grpc-js client of `target`, plaintext. */
-  open(target: string): GrpcChannel {
-    return new GrpcJsChannel(target, this._options);
+  /** A grpc-js client of `target`: plaintext without `tls`, else TLS. */
+  open(target: string, tls?: GrpcTls | true): GrpcChannel {
+    return new GrpcJsChannel(target, this._options, tls);
   }
 }

@@ -140,20 +140,25 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     this.native.addService(definition, implementation);
   }
 
-  /** Binds the port, plaintext. */
+  /** Binds the port: plaintext, or TLS when the server has `tls`. */
   listen(): Promise<GrpcAddress> {
+    const tls = this.tls;
+    const credentials =
+      tls?.cert === undefined || tls.key === undefined
+        ? ServerCredentials.createInsecure()
+        : ServerCredentials.createSsl(
+            tls.ca === undefined ? null : Buffer.from(tls.ca),
+            [{ private_key: Buffer.from(tls.key), cert_chain: Buffer.from(tls.cert) }],
+            tls.isClientCertRequired === true,
+          );
     return new Promise((resolve, reject) => {
-      this.native.bindAsync(
-        `${this.host}:${String(this.port)}`,
-        ServerCredentials.createInsecure(),
-        (error, port) => {
-          if (error === null) {
-            resolve({ host: this.host, port });
-          } else {
-            reject(error);
-          }
-        },
-      );
+      this.native.bindAsync(`${this.host}:${String(this.port)}`, credentials, (error, port) => {
+        if (error === null) {
+          resolve({ host: this.host, port });
+        } else {
+          reject(error);
+        }
+      });
     });
   }
 

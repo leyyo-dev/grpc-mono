@@ -1,3 +1,4 @@
+import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
 import {
   create,
   type DescMessage,
@@ -58,6 +59,12 @@ export interface GrpcClientConfig {
    * or `localhost`.
    */
   readonly remote?: string;
+  /**
+   * TLS for a call that leaves the cluster: `true` checks the server against the system's CAs;
+   * options give own CAs, a client certificate (mutual TLS) or the expected server name.
+   * Plaintext without it, as inside the cluster.
+   */
+  readonly tls?: boolean | GrpcTls;
 }
 
 /** Options of one call. */
@@ -353,7 +360,9 @@ export class GrpcClient<S extends DescService = DescService> {
       propagation.toHeaders(metadata);
     }
     clientEndpoints.of(this, sender.tech).get(method.name)?.();
-    this._channel ??= sender.open(this.target);
+    const tls = this._config.tls;
+    this._channel ??=
+      tls === undefined || tls === false ? sender.open(this.target) : sender.open(this.target, tls);
     return {
       method,
       channel: this._channel,
@@ -581,6 +590,9 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     this._once('options', this._config);
     checkTimeout(config.timeoutMs);
     checkMetadata(config.metadata);
+    if (typeof config.tls === 'object') {
+      grpcTlsTool.check(config.tls, 'client');
+    }
     this._config = config;
     return this;
   }

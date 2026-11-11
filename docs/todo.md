@@ -53,7 +53,6 @@ Phase 3, contracts (postponed 2026-11-06):
   take `grpc` calls.
 - [8][low] Add `leyyo generate grpc-controller` and a `buf generate` step in leyyo/cli-mono.
 - [9][low] Add the gRPC port to the Kubernetes yaml and the gateway (the devops topic).
-- [10][mid] Add TLS options for calls that leave the cluster.
 - [11][low] Add `durationThreshold` to the `grpc-client` provider and to `GrpcClient`, as in
   `http-client`.
 - [12][np] Fill `peer` of `GRPC_CALL` with Connect (its handler context does not give the

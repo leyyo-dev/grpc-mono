@@ -1,5 +1,6 @@
 import type { DescMethod, Message } from '@bufbuild/protobuf';
 import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import type { GrpcTls } from '../wire/tls-tool.ts';
 import type { GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 
@@ -78,8 +79,11 @@ export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
     this.timeoutMs = options.timeoutMs;
   }
 
-  /** Opens a channel to `target` (`host:port`), plaintext. */
-  abstract open(target: string): GrpcChannel;
+  /**
+   * Opens a channel to `target` (`host:port`): plaintext without `tls`, TLS with the system's CAs
+   * for `true`, else with the options given (checked by the client already).
+   */
+  abstract open(target: string, tls?: GrpcTls | true): GrpcChannel;
 }
 
 /**

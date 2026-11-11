@@ -43,6 +43,26 @@ for the running calls when it drains. Errors travel by their name, as a `google.
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+## TLS
+
+Inside the cluster calls are plaintext. A call that leaves it gives the client `tls`: `true`
+checks the server against the system's CAs, options give own CAs, a client certificate for
+mutual TLS, or the name the server certificate carries. Every value is PEM text from a secret.
+
+```ts
+GrpcClient.create('payments')
+  .service(PaymentService)
+  .target('payments.example.com:443')
+  .options({ tls: { ca: secret.paymentsCa, cert: secret.clientCrt, key: secret.clientKey } })
+  .attach();
+```
+
+A server that takes calls from outside (no Ingress or mesh ends TLS before it) gives its
+certificate and key, and `ca` with `isClientCertRequired: true` for mutual TLS:
+`GrpcJsServerProvider.create().grpc({ tls: { cert, key } })`. Wrong combinations are the developer
+error `leyyo.grpc.invalid-tls`. `grpcTestTls()` of `@leyyo/grpc/testing` makes throwaway
+certificates for tests (with `openssl`).
+
 ## Health and metrics
 
 Every server answers the standard health protocol, `grpc.health.v1.Health` (`Check` and `Watch`),

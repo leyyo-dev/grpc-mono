@@ -1,4 +1,10 @@
-import { createServer, type Http2Server, type ServerHttp2Session } from 'node:http2';
+import {
+  createSecureServer,
+  createServer,
+  type Http2SecureServer,
+  type Http2Server,
+  type ServerHttp2Session,
+} from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import { logger, type ProviderFactory } from '@leyyo/core';
@@ -66,7 +72,7 @@ function textOf(headers: Headers): Record<string, string> {
  * HTTP/2 server.
  */
 export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
-  readonly native: Http2Server;
+  readonly native: Http2Server | Http2SecureServer;
   private readonly _routes: ((router: ConnectRouter) => void)[] = [];
   private readonly _sessions = new Set<ServerHttp2Session>();
   private readonly _options: ConnectServerOptions;
@@ -90,7 +96,17 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
         });
     }
     this._options = given;
-    this.native = createServer();
+    const tls = this.tls;
+    this.native =
+      tls?.cert === undefined || tls.key === undefined
+        ? createServer()
+        : createSecureServer({
+            cert: tls.cert,
+            key: tls.key,
+            ...(tls.ca === undefined ? {} : { ca: tls.ca }),
+            requestCert: tls.isClientCertRequired === true,
+            rejectUnauthorized: tls.isClientCertRequired === true,
+          });
     this.native.on('session', (session) => {
       this._sessions.add(session);
       session.once('close', () => this._sessions.delete(session));

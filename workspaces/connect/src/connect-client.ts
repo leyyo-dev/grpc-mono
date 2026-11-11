@@ -15,6 +15,7 @@ import {
   type GrpcFailure,
   type GrpcReply,
   type GrpcStream,
+  type GrpcTls,
 } from '@leyyo/grpc';
 import { Code, ConnectError, type Transport } from '@connectrpc/connect';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
@@ -94,9 +95,15 @@ class ConnectChannel implements GrpcChannel {
   private readonly _sessions: Http2SessionManager;
   private readonly _transport: Transport;
 
-  constructor(target: string, options: ConnectClientOptions) {
-    const baseUrl = `http://${target}`;
-    this._sessions = new Http2SessionManager(baseUrl);
+  constructor(target: string, options: ConnectClientOptions, tls?: GrpcTls | true) {
+    const baseUrl = `${tls === undefined ? 'http' : 'https'}://${target}`;
+    const given = tls === true || tls === undefined ? {} : tls;
+    this._sessions = new Http2SessionManager(baseUrl, undefined, {
+      ...(given.ca === undefined ? {} : { ca: given.ca }),
+      ...(given.cert === undefined ? {} : { cert: given.cert }),
+      ...(given.key === undefined ? {} : { key: given.key }),
+      ...(given.serverName === undefined ? {} : { servername: given.serverName }),
+    });
     this._transport = createGrpcTransport({
       ...options,
       baseUrl,
@@ -196,8 +203,8 @@ export class ConnectClientProvider extends GrpcClientProvider<undefined> {
     this._options = options.connect ?? {};
   }
 
-  /** A gRPC transport of `target`, plaintext HTTP/2. */
-  open(target: string): GrpcChannel {
-    return new ConnectChannel(target, this._options);
+  /** A gRPC transport of `target`: plaintext HTTP/2 without `tls`, else HTTP/2 over TLS. */
+  open(target: string, tls?: GrpcTls | true): GrpcChannel {
+    return new ConnectChannel(target, this._options, tls);
   }
 }

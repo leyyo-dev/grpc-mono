@@ -71,3 +71,4 @@ export {
   type GrpcClientConfig,
   type GrpcClientPool,
 } from './client/client.ts';
+export { grpcTlsTool, type GrpcTls, type GrpcTlsTool } from './wire/tls-tool.ts';
