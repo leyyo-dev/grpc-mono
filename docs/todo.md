@@ -2,9 +2,6 @@
 
 ## Later
 
-- [4][low] Add a fork per stream message (`ctx.9.5`): the messages of a stream run in the call's
-  context; a message context of its own (its own id, values set per message) needs the handler to
-  be called per message, or a hook of the core.
 - [6][low] Send error texts in the caller's language (`localizeErrorReply` of HTTP has no gRPC
   twin yet).
 - [7][low] Run `@Authenticate` and the other middleware of leyyo/caller-mono on gRPC, once they

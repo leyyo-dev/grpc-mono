@@ -127,6 +127,15 @@ certificate and key, and `ca` with `isClientCertRequired: true` for mutual TLS:
 error `leyyo.grpc.invalid-tls`. `grpcTestTls()` of `@leyyo/grpc/testing` makes throwaway
 certificates for tests (with `openssl`).
 
+## A bidi handler per request
+
+`@GrpcMethod('chat', { each: true })` (or `@Rpc({ stream: 'bidi', each: true })`) calls the
+handler of a bidi method once per request, each in a fork of the call's context (its own context
+id, values set for one request never reach the next, leyyo rule `ctx.9.5`); what it returns (an
+answer, an `AsyncIterable` of them, or nothing) goes to the stream of answers, in order. An error
+of one request ends the call. On another kind of method it is the developer error
+`leyyo.grpc.each-not-bidi`.
+
 ## Health and metrics
 
 Every server answers the standard health protocol, `grpc.health.v1.Health` (`Check` and `Watch`),

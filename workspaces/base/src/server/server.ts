@@ -30,7 +30,7 @@ import { messageTool } from '../wire/message.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
-import { grpcApiOf, isRpcEntry } from '../contract/grpc-api.ts';
+import { grpcApiOf, isRpcEntry, type RpcOptions } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
 import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
@@ -110,11 +110,26 @@ const controllerDef = builtin('leyyo.grpc.GrpcController', () =>
   }),
 );
 
+/** Options of `@GrpcMethod`. */
+export interface GrpcMethodOptions {
+  /**
+   * Of a bidi method only: the handler is called once per request, each in a context of its own
+   * (`asl.fork`, leyyo rule `ctx.9.5`), and what it returns (an answer, an `AsyncIterable` of
+   * them, or nothing) goes to the stream of answers.
+   */
+  readonly each?: boolean;
+}
+
+/** `@GrpcMethod` as it is kept. */
+interface GrpcMethodSpec extends GrpcMethodOptions {
+  readonly name: string;
+}
+
 const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
-  defineEndpoint<string>({
+  defineEndpoint<GrpcMethodSpec>({
     fqn: 'leyyo.grpc.GrpcMethod',
     context: 'grpc',
-    validate: (name) => {
+    validate: ({ name }) => {
       if (!/^[a-z][A-Za-z0-9]*$/.test(name)) {
         throw setupError(
           'leyyo.grpc.invalid-method',
@@ -147,7 +162,9 @@ export const GrpcController = controllerDef.factory((service: DescService | AnyC
  * an `AsyncIterable` (an `async function*`). A client-streaming or bidi handler takes the
  * requests as an `AsyncIterable`, the others the request.
  */
-export const GrpcMethod = methodDef.factory((name: string) => methodDef.decorate(name));
+export const GrpcMethod = methodDef.factory((name: string, options: GrpcMethodOptions = {}) =>
+  methodDef.decorate({ ...options, name }),
+);
 
 /** A served method and its compiled handler. */
 interface Served {
@@ -158,6 +175,8 @@ interface Served {
   readonly observed: () => void;
   /** The code-first contract: its messages become DTO data and back. */
   readonly view: GrpcContractView | undefined;
+  /** The handler is called once per request of a bidi method, each in its own context. */
+  readonly isEach: boolean;
 }
 
 /**
@@ -238,6 +257,83 @@ class OutputStream implements GrpcStream {
         await iterator.return?.();
       }
       const code = this.failure?.code ?? (isDone ? 0 : 1);
+      this._ended(code);
+      await this._within(() => {
+        grpcCall.set('status', code);
+        return Promise.resolve();
+      });
+    }
+  }
+}
+
+/**
+ * The answers of a bidi method whose handler is called once per request (`each`): every request
+ * runs in a fork of the call's context, its answers (one, a stream of them, or none) go out in
+ * order; an error ends the call with its failure.
+ */
+class EachStream implements GrpcStream {
+  failure: GrpcFailure | undefined;
+  private readonly _served: Served;
+  private readonly _method: DescMethod;
+  private readonly _inbound: GrpcInbound;
+  private readonly _call: GrpcCall;
+  private readonly _within: Within;
+  private readonly _ended: (code: number) => void;
+
+  constructor(
+    served: Served,
+    method: DescMethod,
+    inbound: GrpcInbound,
+    call: GrpcCall,
+    within: Within,
+    ended: (code: number) => void,
+  ) {
+    this._served = served;
+    this._method = method;
+    this._inbound = inbound;
+    this._call = call;
+    this._within = within;
+    this._ended = ended;
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<Message> {
+    const view = this._served.view;
+    const restore = (body: unknown): Message =>
+      view === undefined
+        ? messageTool.restore(this._method.output, body)
+        : view.fromPlain(this._method.output, body);
+    try {
+      for await (const message of this._inbound.messages ?? []) {
+        if (this._inbound.signal.aborted) {
+          break;
+        }
+        if (view === undefined) {
+          await grpcValidation.check(this._method.input, message);
+        }
+        const input = view === undefined ? message : view.toPlain(message);
+        const result = await this._within(() =>
+          asl.fork('grpc', () =>
+            this._served.plan.invoke(input, (ctx) => {
+              ctx.setLocal(GRPC_CALL, this._call);
+            }),
+          ),
+        );
+        if (!result.ok) {
+          this.failure = grpcStatus.failureOf(result.body, result.status);
+          return;
+        }
+        if (result.stream !== undefined) {
+          for await (const item of result.stream) {
+            yield restore(item);
+          }
+        } else if (result.body !== undefined) {
+          yield restore(result.body);
+        }
+      }
+    } catch (e) {
+      this.failure = await this._within(() => Promise.resolve(failureOf(e, true)));
+    } finally {
+      const code = this.failure?.code ?? 0;
       this._ended(code);
       await this._within(() => {
         grpcCall.set('status', code);
@@ -334,11 +430,27 @@ export class GrpcServer {
           : registry
               .decoratorsOf(cls)
               .filter((e) => e.member !== undefined && isRpcEntry(e))
-              .map((e) => ({ ...e, options: e.member }));
+              .map((e) => ({
+                ...e,
+                options: { name: e.member ?? '', each: (e.options as RpcOptions).each === true },
+              }));
       for (const entry of methodEntries) {
         const member = entry.member ?? '';
         const target = `${cls.name}.${member}`;
-        const method = this._methodOf(service, entry.options as string, target);
+        const spec = entry.options as GrpcMethodSpec;
+        const method = this._methodOf(service, spec.name, target);
+        if (spec.each === true && method.methodKind !== 'bidi_streaming') {
+          throw setupError(
+            'leyyo.grpc.each-not-bidi',
+            `${target} asks for a call per request (each), but ${method.name} is not a bidi method`,
+            {
+              target,
+              method: method.name,
+              hint: 'A handler called once per request answers each one on its own; only a bidi method has requests and answers as two streams.',
+              fix: `Remove each from ${target}, or make ${method.name} a bidi method (stream on both sides).`,
+            },
+          );
+        }
         const path = `/${service.typeName}/${method.name}`;
         const other = this._served.get(path);
         if (other !== undefined) {
@@ -367,6 +479,7 @@ export class GrpcServer {
           target,
           observed: callEndpointTool.observer(endpoint),
           view,
+          isEach: spec.each === true,
         });
         const found = services.get(service.typeName) ?? { service, methods: [] };
         found.methods.push(method);
@@ -522,6 +635,13 @@ export class GrpcServer {
     }
     served.observed();
     const view = served.view;
+    if (served.isEach) {
+      const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;
+      return {
+        ok: true,
+        stream: new EachStream(served, method, inbound, call, within, handled),
+      };
+    }
     // A proto-first request is checked against its protovalidate rules (a code-first one is a DTO,
     // checked by its @Input); a request of a stream as it comes.
     const raw =

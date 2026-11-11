@@ -42,6 +42,11 @@ export type RpcStream = 'none' | 'server' | 'client' | 'bidi';
 export interface RpcOptions {
   /** `server`: it answers a stream; `client`: it takes one; `bidi`: both. `none` by default. */
   readonly stream?: RpcStream;
+  /**
+   * Of a bidi method only: its handler is called once per request, each in a context of its
+   * own, as `each` of `@GrpcMethod`.
+   */
+  readonly each?: boolean;
 }
 
 /** A method of a gRPC contract. */

@@ -23,6 +23,7 @@ export {
   GRPC_CALL,
   GrpcController,
   GrpcMethod,
+  type GrpcMethodOptions,
   GrpcServer,
   GrpcServerHost,
   grpcServer,
