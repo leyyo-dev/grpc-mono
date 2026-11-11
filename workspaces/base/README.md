@@ -107,6 +107,14 @@ test('[1.1.1] the .proto of OrderApi is up to date', async () => {
 .target('orders-service:50051').attach()`, then `orders.asContract(OrderApi).getOrder(dto)`, or
   `orders.call('getOrder', dto)`. A stream method gives an `AsyncIterable`.
 
+## Slow calls
+
+`durationThreshold: { warnMs, errorMs }` grades every call of a client, as in `@leyyo/http`: on
+the provider (`.client({ durationThreshold })`), the client (`.options(...)`) or the call, the
+nearest one wins. A call over a threshold that did not fail is logged by `leyyo.grpc.GrpcClient` as
+`warn` or `error`; an error of the client (`GrpcClientTimeoutError`, ...) carries `durationMs` and
+`durationKind` in its params. A stream is measured when it ends.
+
 ## TLS
 
 Inside the cluster calls are plaintext. A call that leaves it gives the client `tls`: `true`

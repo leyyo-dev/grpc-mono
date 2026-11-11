@@ -4,10 +4,21 @@ import type { GrpcTls } from '../wire/tls-tool.ts';
 import type { GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 
+/**
+ * How long a call may take before it is slow: over `warnMs` it is logged as `warn`, over `errorMs`
+ * as `error` (its `durationKind`), as the thresholds of `@leyyo/http`.
+ */
+export interface DurationThreshold {
+  readonly warnMs?: number;
+  readonly errorMs?: number;
+}
+
 /** Leyyo options of the provider (`.client(...)`): defaults of every `GrpcClient`. */
 export interface GrpcClientOptions {
   /** The deadline of a call that gives none and whose client gives none. */
   readonly timeoutMs?: number;
+  /** The thresholds of a call that gives none and whose client gives none. */
+  readonly durationThreshold?: DurationThreshold;
 }
 
 /** Options a provider setup collects, by setup method. */
@@ -68,6 +79,7 @@ export interface GrpcChannel {
 export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
   readonly area = 'grpc-client';
   readonly timeoutMs: number | undefined;
+  readonly durationThreshold: DurationThreshold | undefined;
 
   /**
    * Takes the library, the name and the options every gRPC client provider shares.
@@ -76,7 +88,9 @@ export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
   protected constructor(tech: string, name: string | undefined, options: GrpcClientOptions = {}) {
     super(tech, name);
     checkTimeout(options.timeoutMs);
+    checkThreshold(options.durationThreshold);
     this.timeoutMs = options.timeoutMs;
+    this.durationThreshold = options.durationThreshold;
   }
 
   /**
@@ -102,6 +116,30 @@ export function checkTimeout(timeoutMs: number | undefined): void {
         fix: "Give a positive integer, e.g. { timeoutMs: 5_000 }, on the call, on .options(...) of the client setup or on the provider's .client(...); leave it out to use the next level's value.",
       },
     );
+  }
+}
+
+/**
+ * Checks thresholds given in code: positive whole numbers of milliseconds.
+ * @throws {DeveloperError} `leyyo.grpc.client.invalid-options`.
+ */
+export function checkThreshold(threshold: DurationThreshold | undefined): void {
+  for (const [option, value] of Object.entries({
+    warnMs: threshold?.warnMs,
+    errorMs: threshold?.errorMs,
+  })) {
+    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.invalid-options',
+        `${option} must be a positive whole number of milliseconds`,
+        {
+          option,
+          value,
+          hint: 'Duration thresholds are whole milliseconds above zero; 0, a negative number or a fraction cannot grade a call.',
+          fix: `Give ${option} as a positive integer, e.g. { durationThreshold: { ${option}: 500 } }, on the call, on .options(...) of the client setup or on the provider's .client(...).`,
+        },
+      );
+    }
   }
 }
 

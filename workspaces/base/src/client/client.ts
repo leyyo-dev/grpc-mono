@@ -20,6 +20,7 @@ import {
   httpErrorRegistry,
   Injectable,
   InternalServerError,
+  logger,
   OnBootstrap,
   OnShutdown,
   propagation,
@@ -37,11 +38,15 @@ import {
   GrpcClientTimeoutError,
 } from './errors.ts';
 import {
+  checkThreshold,
   checkTimeout,
   GrpcClientProvider,
+  type DurationThreshold,
   type GrpcCallRequest,
   type GrpcChannel,
 } from './provider.ts';
+
+const log = logger.named('leyyo.grpc.GrpcClient');
 
 /** Options of a `GrpcClient` (`.options(...)`). */
 export interface GrpcClientConfig {
@@ -69,6 +74,8 @@ export interface GrpcClientConfig {
    * Plaintext without it, as inside the cluster.
    */
   readonly tls?: boolean | GrpcTls;
+  /** The thresholds of every call of this client; the provider's by default. */
+  readonly durationThreshold?: DurationThreshold;
 }
 
 /** Options of one call. */
@@ -76,6 +83,8 @@ export interface GrpcCallOptions {
   /** Text metadata of this call; keys in lower case. */
   readonly metadata?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
+  /** The thresholds of this call; the client's, else the provider's. */
+  readonly durationThreshold?: DurationThreshold;
   /** Cancels the call; it then fails with `GrpcClientCanceledError`. */
   readonly signal?: AbortSignal;
 }
@@ -99,6 +108,15 @@ interface Prepared {
   readonly channel: GrpcChannel;
   readonly path: string;
   readonly request: GrpcCallRequest;
+  /** When the call started, `performance.now()`. */
+  readonly startedAt: number;
+  readonly threshold: DurationThreshold | undefined;
+}
+
+/** How a call took: its duration and how it grades against its thresholds. */
+interface CallDuration {
+  readonly durationMs: number;
+  readonly durationKind: 'expected' | 'warn' | 'error';
 }
 
 /** `methodKind` of protobuf-es in words, for errors. */
@@ -276,10 +294,11 @@ export class GrpcClient<S extends DescService = DescService> {
       this._requestOf(call.method, input),
       call.request,
     );
+    const duration = this._durationOf(call, !reply.ok);
     if (reply.ok) {
       return this._answerOf(reply.message);
     }
-    throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
+    throw this._errorOf(reply.failure, call, duration);
   }
 
   /**
@@ -300,7 +319,7 @@ export class GrpcClient<S extends DescService = DescService> {
       this._requestOf(call.method, input),
       call.request,
     );
-    return this._read(stream, call.path, call.request.timeoutMs);
+    return this._read(stream, call);
   }
 
   /**
@@ -320,10 +339,11 @@ export class GrpcClient<S extends DescService = DescService> {
       this._write(call.method, inputs),
       call.request,
     );
+    const duration = this._durationOf(call, !reply.ok);
     if (reply.ok) {
       return this._answerOf(reply.message);
     }
-    throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
+    throw this._errorOf(reply.failure, call, duration);
   }
 
   /**
@@ -343,7 +363,7 @@ export class GrpcClient<S extends DescService = DescService> {
       this._write(call.method, inputs),
       call.request,
     );
-    return this._read(stream, call.path, call.request.timeoutMs);
+    return this._read(stream, call);
   }
 
   /**
@@ -393,6 +413,7 @@ export class GrpcClient<S extends DescService = DescService> {
       );
     }
     checkTimeout(options.timeoutMs);
+    checkThreshold(options.durationThreshold);
     checkMetadata(options.metadata);
     const sender = provider.get(GrpcClientProvider);
     const timeoutMs = options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs;
@@ -431,7 +452,31 @@ export class GrpcClient<S extends DescService = DescService> {
         timeoutMs,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
+      startedAt: performance.now(),
+      threshold:
+        options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold,
     };
+  }
+
+  /** How long the call took; a slow call that did not fail is logged by its kind. */
+  private _durationOf(call: Prepared, isFailed: boolean): CallDuration {
+    const durationMs = Math.round(performance.now() - call.startedAt);
+    const { threshold } = call;
+    const durationKind =
+      threshold?.errorMs !== undefined && durationMs >= threshold.errorMs
+        ? 'error'
+        : threshold?.warnMs !== undefined && durationMs >= threshold.warnMs
+          ? 'warn'
+          : 'expected';
+    if (!isFailed && durationKind !== 'expected') {
+      log[durationKind]('a grpc call was slow', {
+        client: this.name,
+        path: call.path,
+        durationMs,
+        durationKind,
+      });
+    }
+    return { durationMs, durationKind };
   }
 
   /**
@@ -451,21 +496,24 @@ export class GrpcClient<S extends DescService = DescService> {
    * The messages of a stream, then the error it ended with.
    * @yields {T} each answer, as it comes.
    */
-  private async *_read<T>(stream: GrpcStream, path: string, timeoutMs: number): AsyncIterable<T> {
+  private async *_read<T>(stream: GrpcStream, call: Prepared): AsyncIterable<T> {
     for await (const message of stream) {
       yield this._answerOf(message);
     }
+    // A stream's duration is the whole stream, measured when it ends.
+    const duration = this._durationOf(call, stream.failure !== undefined);
     if (stream.failure !== undefined) {
-      throw this._errorOf(stream.failure, path, timeoutMs);
+      throw this._errorOf(stream.failure, call, duration);
     }
   }
 
-  private _errorOf(failure: GrpcFailure, path: string, timeoutMs: number): BaseError {
+  private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
     const known = grpcStatus.errorOf(failure);
     if (known !== undefined) {
       return reviveError(known);
     }
-    const params = { path, target: this.target };
+    const { timeoutMs } = call.request;
+    const params = { path: call.path, target: this.target, ...duration };
     switch (failure.code) {
       case 1:
         return new GrpcClientCanceledError(params);
@@ -656,6 +704,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
   options(config: GrpcClientConfig): this {
     this._once('options', this._config);
     checkTimeout(config.timeoutMs);
+    checkThreshold(config.durationThreshold);
     checkMetadata(config.metadata);
     if (typeof config.tls === 'object') {
       grpcTlsTool.check(config.tls, 'client');

@@ -64,6 +64,7 @@ export {
 export {
   GrpcClientProvider,
   GrpcClientSetup,
+  type DurationThreshold,
   type GrpcCallRequest,
   type GrpcChannel,
   type GrpcClientOptions,
