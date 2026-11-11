@@ -51,6 +51,13 @@ export interface GrpcClientConfig {
    * `shouldSendCorrelationId` when it is not given.
    */
   readonly shouldPropagate?: boolean;
+  /**
+   * The name of the service this client calls (`order-service`), reported as `remote` of its call
+   * endpoints. Without it, the first label of the target's host when the host is a name
+   * (`order-service` from `order-service.orders.svc.cluster.local:50051`); none for an IP address
+   * or `localhost`.
+   */
+  readonly remote?: string;
 }
 
 /** Options of one call. */
@@ -95,7 +102,7 @@ const KINDS: Readonly<Record<DescMethod['methodKind'], string>> = {
  * The methods of each client as call endpoints on the hub (`callEndpointTool`): declared once per
  * client, with the library of the provider, and marked used on every call. The target is the
  * method's template (`orders.OrderService/GetOrder`), never the address; the source is the
- * client's name.
+ * client's name, the remote the service it calls (`GrpcClient.remote`).
  */
 class ClientEndpoints {
   private readonly _observers = new WeakMap<GrpcClient, Map<string, () => void>>();
@@ -112,6 +119,7 @@ class ClientEndpoints {
           role: 'client',
           target: `${client.service.typeName}/${method.name}`,
           source: client.name,
+          ...(client.remote === undefined ? {} : { remote: client.remote }),
         } as const;
         callEndpointTool.declare(endpoint);
         observers.set(method.name, callEndpointTool.observer(endpoint));
@@ -159,6 +167,11 @@ export class GrpcClient<S extends DescService = DescService> {
   readonly service: S;
   /** `host:port`. */
   readonly target: string;
+  /**
+   * The service it calls (`order-service`): the `remote` option, or the first label of the
+   * target's host when the host is a name; `undefined` for an IP address or `localhost`.
+   */
+  readonly remote: string | undefined;
   private readonly _config: GrpcClientConfig;
   private _channel: GrpcChannel | undefined;
 
@@ -172,6 +185,7 @@ export class GrpcClient<S extends DescService = DescService> {
     this.service = service;
     this.target = target;
     this._config = config;
+    this.remote = config.remote ?? this._remoteOf(target);
   }
 
   /**
@@ -264,6 +278,22 @@ export class GrpcClient<S extends DescService = DescService> {
       call.request,
     );
     return this._read(stream, call.path, call.request.timeoutMs);
+  }
+
+  /**
+   * The first DNS label of the target's host (`order-service` from
+   * `order-service.orders.svc.cluster.local:50051`); `undefined` for an IP address or `localhost`.
+   */
+  private _remoteOf(target: string): string | undefined {
+    if (target.startsWith('[')) {
+      return undefined;
+    }
+    const host = target.slice(0, target.lastIndexOf(':'));
+    if (/^\d+(\.\d+){3}$/.test(host)) {
+      return undefined;
+    }
+    const label = host.split('.')[0]?.toLowerCase();
+    return label === undefined || label === '' || label === 'localhost' ? undefined : label;
   }
 
   /** Closes the channel; the next call opens a new one. */

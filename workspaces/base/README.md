@@ -93,5 +93,9 @@ application draws who calls whom. The target is always the method's template,
   built-in health service is not.
 - Client: every method of a client's service is declared when the client is attached, or at the
   start when the provider comes later (`role: 'client'`, `source`: the client's name).
+- `remote` of a client's endpoints is the service it calls: the `remote` option
+  (`.options({ remote: 'order-service' })`), or else the first label of the target's host when the
+  host is a name (`order-service` from `order-service.orders.svc.cluster.local:50051` or
+  `order-service:50051`). An IP address or `localhost` names no service, so `remote` is left out.
 - The first call a method serves or makes reports it as observed; every call after it is one
   boolean write. Metadata only: counts and durations are in the metrics.

@@ -74,6 +74,11 @@ async function start(
 
 const SERVICE = 'leyyo.grpc.suite.SuiteService';
 
+/** `remote` of every declared client endpoint of the client `source`. */
+function remotesOf(source: string): (string | undefined)[] {
+  return callEndpointTool.declared.filter((d) => d.source === source).map((d) => d.remote);
+}
+
 const pairs: readonly [
   string,
   (options: GrpcServerOptions) => GrpcServerProvider,
@@ -159,6 +164,47 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         `client ${tech} ${SERVICE}/Trace suite`,
         `server ${tech} ${SERVICE}/Trace -`,
       ]);
+    });
+
+    it(`[7.${String(suite)}.4] the remote option is the remote of the client's endpoints`, () => {
+      client({ timeoutMs: 5_000 });
+      GrpcClient.create('billing')
+        .service(SuiteService)
+        .target('billing.internal:50051')
+        .options({ remote: 'billing-service' })
+        .attach();
+      const remotes = remotesOf('billing');
+      expect(remotes.length).toBeGreaterThan(0);
+      expect(new Set(remotes)).toEqual(new Set(['billing-service']));
+    });
+
+    it(`[7.${String(suite)}.5] without the option the remote is the first label of a name host`, () => {
+      client({ timeoutMs: 5_000 });
+      const cluster = GrpcClient.create('cluster')
+        .service(SuiteService)
+        .target('order-service.orders.svc.cluster.local:50051')
+        .attach();
+      const short = GrpcClient.create('short')
+        .service(SuiteService)
+        .target('order-service:50051')
+        .attach();
+      expect(cluster.remote).toBe('order-service');
+      expect(short.remote).toBe('order-service');
+      expect(new Set(remotesOf('cluster'))).toEqual(new Set(['order-service']));
+      expect(new Set(remotesOf('short'))).toEqual(new Set(['order-service']));
+    });
+
+    it(`[7.${String(suite)}.6] an IP address or localhost gives no remote`, () => {
+      client({ timeoutMs: 5_000 });
+      const targets = ['127.0.0.1:50051', 'localhost:50051', '[::1]:50051'];
+      for (const [i, target] of targets.entries()) {
+        const made = GrpcClient.create(`local-${String(i)}`)
+          .service(SuiteService)
+          .target(target)
+          .attach();
+        expect(made.remote).toBeUndefined();
+        expect(remotesOf(`local-${String(i)}`)).toEqual(SuiteService.methods.map(() => undefined));
+      }
     });
   });
 }
