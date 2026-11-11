@@ -38,6 +38,11 @@ export interface ProtoFieldModel {
   readonly value: ProtoValue;
   /** Its comment: `@Description` of leyyo/doc-mono on the DTO field. */
   readonly comment?: string;
+  /**
+   * The `oneof` it belongs to, by its name in protobuf-es (`payment`): in a DTO each member is an
+   * optional field of its own; only the services of another `.proto` have them.
+   */
+  readonly oneof?: string;
 }
 
 /** A message, made of a DTO. */

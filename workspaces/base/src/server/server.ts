@@ -307,7 +307,7 @@ class EachStream implements GrpcStream {
         if (this._inbound.signal.aborted) {
           break;
         }
-        if (view === undefined) {
+        if (view === undefined || view.isBound) {
           await grpcValidation.check(this._method.input, message);
         }
         const input = view === undefined ? message : view.toPlain(message);
@@ -642,8 +642,10 @@ export class GrpcServer {
         stream: new EachStream(served, method, inbound, call, within, handled),
       };
     }
-    // A proto-first request is checked against its protovalidate rules (a code-first one is a DTO,
-    // checked by its @Input); a request of a stream as it comes.
+    // A request of a .proto (proto first, or a contract bound to its service) is checked against
+    // its protovalidate rules; a code-first one has none, its DTO is checked by its @Input. A request
+    // of a stream as it comes.
+    const isChecked = view === undefined || view.isBound;
     const raw =
       view === undefined
         ? inbound.messages === undefined
@@ -653,13 +655,18 @@ export class GrpcServer {
               return m;
             })
         : inbound.messages !== undefined
-          ? mapStream(inbound.messages, (m) => view.toPlain(m))
+          ? mapStream(inbound.messages, async (m) => {
+              if (isChecked) {
+                await grpcValidation.check(method.input, m);
+              }
+              return view.toPlain(m);
+            })
           : inbound.message === undefined
             ? {}
             : view.toPlain(inbound.message);
     // Checked before the handler; a broken rule fails the call in its context, like a check.
     let invalid: BaseError | undefined;
-    if (view === undefined && inbound.message !== undefined) {
+    if (isChecked && inbound.message !== undefined) {
       await grpcValidation.check(method.input, inbound.message).catch((e: unknown) => {
         invalid = BaseError.cast(e);
       });

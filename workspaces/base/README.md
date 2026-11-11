@@ -43,6 +43,20 @@ for the running calls when it drains. Errors travel by their name, as a `google.
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+## A contract of another .proto
+
+A service written by another team or in another language is called (or served) with DTOs too: a
+contract bound to its generated service, `@GrpcApi('orders.v1.OrderService', { service:
+OrderService })`, takes its messages as they are, so the wire is the other side's, and its DTOs
+become those messages and back (64-bit integers are `integer` numbers, `Timestamp` a `date`, an
+enum a literal without its prefix, `ORDER_STATUS_ON_HOLD` → `on-hold`, each member of a `oneof` an
+optional field, bytes a `Uint8Array`). It needs no numbers and has no `.proto` of its own; the
+protovalidate rules of the other `.proto` still hold on the server.
+
+`leyyo generate grpc-api Order --from-proto proto/orders/v1/order_service.proto --service-from
+gen/orders/v1/order_service_pb.ts` writes it: a DTO per message, a literal per enum and the
+contract, read from the `.proto` with `buf build`; generate the service first with `leyyo proto`.
+
 ## Request rules
 
 The requests of a proto-first service are checked against the protovalidate rules of their

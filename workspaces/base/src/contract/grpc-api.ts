@@ -10,6 +10,7 @@ import {
   type TypeInput,
   type TypeNode,
 } from '@leyyo/core';
+import type { DescService } from '@bufbuild/protobuf';
 import type { ProtoNumbers } from './proto-numbers.ts';
 
 /** The contexts of a gRPC contract: served by a controller, called by a client. */
@@ -24,9 +25,15 @@ for (const context of GRPC_CONTEXTS) {
 export interface GrpcApiOptions {
   /**
    * The field and value numbers of its messages and enums, generated next to the `.proto`
-   * (`grpcProtoExport`); required to serve or call it, so the numbers never change by accident.
+   * (`grpcContract.files`); required to serve or call it, so the numbers never change by accident.
    */
   readonly numbers?: ProtoNumbers;
+  /**
+   * The service generated from another `.proto` (protobuf-es) the contract stands for: its DTOs
+   * become the messages of that service as they are, and no `.proto` is written from the contract
+   * (`leyyo generate grpc-api --from-proto` writes such a contract).
+   */
+  readonly service?: DescService;
 }
 
 /** A contract as `@GrpcApi` keeps it. */
@@ -71,6 +78,18 @@ const apiDef = builtin('leyyo.grpc.GrpcApi', () =>
     contexts: GRPC_CONTEXTS,
     tags: ['grpc'],
     validate: (spec) => {
+      if (spec.service !== undefined && spec.service.typeName !== spec.name) {
+        throw setupError(
+          'leyyo.grpc.contract.other-service',
+          `@GrpcApi('${spec.name}') is bound to ${spec.service.typeName}, another service`,
+          {
+            name: spec.name,
+            service: spec.service.typeName,
+            hint: 'A contract bound to a generated service stands for it; its name is the full name of that service.',
+            fix: `Give the name of the service: @GrpcApi('${spec.service.typeName}', { service: ${spec.service.name} }).`,
+          },
+        );
+      }
       if (!SERVICE_NAME.test(spec.name)) {
         throw setupError(
           'leyyo.grpc.contract.invalid-name',

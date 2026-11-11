@@ -29,6 +29,7 @@ import {
 } from './proto-builder.ts';
 import type { ProtoNumbers } from './proto-numbers.ts';
 import { protoPrinter } from './proto-printer.ts';
+import { serviceModel } from './service-model.ts';
 
 /** The files of a code-first contract, written by the test of its package. */
 export interface GrpcProtoFiles {
@@ -45,6 +46,8 @@ export interface GrpcProtoFiles {
 /** A contract served or called: its service and how its messages become DTO data and back. */
 export interface GrpcContractView {
   readonly service: DescService;
+  /** Whether it stands for the service of another `.proto` (`@GrpcApi(name, { service })`). */
+  readonly isBound: boolean;
   /** The plain data of a DTO of a message: bigints, timestamps and enum numbers made back. */
   toPlain(message: Message): Record<string, unknown>;
   /** The message of the plain data a handler's answer became (`serialize`). */
@@ -86,14 +89,21 @@ const isPlain = (value: unknown): value is Plain =>
 /** The view of one contract: its model, its descriptor and the conversions. */
 class ContractView implements GrpcContractView {
   readonly service: DescService;
+  readonly isBound: boolean;
   private readonly _model: ProtoFileModel;
   private readonly _messages: Map<string, ProtoMessageModel>;
   private readonly _enums: Map<string, ProtoFileModel['enums'][number]>;
 
-  constructor(model: ProtoFileModel) {
+  constructor(model: ProtoFileModel, bound?: DescService) {
     this._model = model;
-    this._messages = new Map(model.messages.map((m) => [m.name, m]));
-    this._enums = new Map(model.enums.map((e) => [e.name, e]));
+    this._messages = new Map(model.messages.map((m) => [this._fullName(m.name), m]));
+    this._enums = new Map(model.enums.map((e) => [this._fullName(e.name), e]));
+    this.isBound = bound !== undefined;
+    if (bound !== undefined) {
+      // A contract bound to a service generated from another .proto: its descriptor as it is.
+      this.service = bound;
+      return;
+    }
     const file = create(FileDescriptorProtoSchema, {
       name: model.path,
       package: model.package,
@@ -142,14 +152,21 @@ class ContractView implements GrpcContractView {
   }
 
   toPlain(message: Message): Plain {
-    const model = this._messages.get(message.$typeName.slice(this._model.package.length + 1));
+    const model = this._messages.get(message.$typeName);
     const source = message as unknown as Plain;
     if (model === undefined) {
       return {};
     }
     const plain: Plain = {};
     for (const field of model.fields) {
-      const value = source[field.local];
+      const chosen =
+        field.oneof === undefined ? undefined : (source[field.oneof] as Plain | undefined);
+      const value =
+        field.oneof === undefined
+          ? source[field.local]
+          : chosen?.['case'] === field.local
+            ? chosen['value']
+            : undefined;
       if (value === undefined || (field.label === 'optional' && value === null)) {
         continue;
       }
@@ -170,7 +187,7 @@ class ContractView implements GrpcContractView {
   }
 
   private _init(typeName: string, plain: unknown): Plain {
-    const model = this._messages.get(typeName.slice(this._model.package.length + 1));
+    const model = this._messages.get(typeName);
     if (model === undefined || !isPlain(plain)) {
       return {};
     }
@@ -178,6 +195,11 @@ class ContractView implements GrpcContractView {
     for (const field of model.fields) {
       const value = plain[field.local];
       if (value === undefined || value === null) {
+        continue;
+      }
+      if (field.oneof !== undefined) {
+        // The first member of a oneof that is set is the one sent.
+        init[field.oneof] ??= { case: field.local, value: this._fromValue(field, value) };
         continue;
       }
       init[field.local] =
@@ -205,7 +227,9 @@ class ContractView implements GrpcContractView {
       return new Date(Number(t.seconds) * 1000 + Math.floor(t.nanos / 1_000_000));
     }
     if (field.type.kind === 'enum') {
-      const found = this._enums.get(field.type.name)?.values.find((v) => v.number === value);
+      const found = this._enums
+        .get(this._fullName(field.type.name))
+        ?.values.find((v) => v.number === value);
       return found?.literal;
     }
     if (field.type.kind === 'message') {
@@ -228,10 +252,13 @@ class ContractView implements GrpcContractView {
         break;
     }
     if (field.type.kind === 'enum') {
-      return this._enums.get(field.type.name)?.values.find((v) => v.literal === value)?.number ?? 0;
+      return (
+        this._enums.get(this._fullName(field.type.name))?.values.find((v) => v.literal === value)
+          ?.number ?? 0
+      );
     }
     if (field.type.kind === 'message') {
-      return this._init(`${this._model.package}.${field.type.name}`, value);
+      return this._init(this._fullName(field.type.name), value);
     }
     return value;
   }
@@ -310,6 +337,11 @@ class ContractView implements GrpcContractView {
     }
   }
 
+  /** The full name of a message or an enum: a name of the model is below its package. */
+  private _fullName(name: string): string {
+    return name.includes('.') ? name : `${this._model.package}.${name}`;
+  }
+
   /** The full name with a leading dot, as descriptors refer to types. */
   private _full(name: string): string {
     return name === TIMESTAMP || name === EMPTY ? `.${name}` : `.${this._model.package}.${name}`;
@@ -331,6 +363,19 @@ class GrpcContractImpl implements GrpcContract {
   }
 
   files(cls: AnyClass, numbers?: ProtoNumbers): GrpcProtoFiles {
+    const bound = grpcApiOf(cls)?.service;
+    if (bound !== undefined) {
+      throw setupError(
+        'leyyo.grpc.contract.bound',
+        `${cls.name} stands for ${bound.typeName} of another .proto; it has no .proto of its own`,
+        {
+          target: cls.name,
+          service: bound.typeName,
+          hint: "A contract bound to a generated service (@GrpcApi(name, { service })) takes its messages from that service; the .proto is the other side's.",
+          fix: `Leave ${cls.name} out of the files written; write the .proto only of code-first contracts without service.`,
+        },
+      );
+    }
     const model = protoBuilder.build(cls, numbers);
     const contract = `${cls.name} (${model.package}.${model.service.name})`;
     const { kebab, camel } = names(model.service.name);
@@ -348,7 +393,7 @@ class GrpcContractImpl implements GrpcContract {
     let view = this._views.get(cls);
     if (view === undefined) {
       const api = grpcApiOf(cls);
-      if (api !== undefined && api.numbers === undefined) {
+      if (api !== undefined && api.numbers === undefined && api.service === undefined) {
         throw setupError(
           'leyyo.grpc.contract.no-numbers',
           `@GrpcApi('${api.name}') of ${cls.name} has no numbers; they keep the .proto stable`,
@@ -360,7 +405,10 @@ class GrpcContractImpl implements GrpcContract {
           },
         );
       }
-      view = new ContractView(protoBuilder.build(cls));
+      view =
+        api?.service === undefined
+          ? new ContractView(protoBuilder.build(cls))
+          : new ContractView(serviceModel.of(api.service), api.service);
       this._views.set(cls, view);
       this._byService.set(view.service, view);
     }
