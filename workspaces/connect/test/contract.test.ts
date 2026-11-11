@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineLiteral, Field, Input, Output, provider, testResets } from '@leyyo/core';
+import { defineLiteral, Field, Input, Output, provider, registry, testResets } from '@leyyo/core';
 import {
   GrpcApi,
   GrpcClient,
@@ -187,7 +187,7 @@ describe('[10.1] the .proto of a contract', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
     const changed: ProtoNumbers = {
@@ -206,6 +206,74 @@ describe('[10.1] the .proto of a contract', () => {
     const fresh = grpcContract.files(OrderApi, undefined);
     expect(fresh.numbers).toContain('export const orderServiceNumbers: ProtoNumbers =');
   });
+});
+
+// The doc decorators of leyyo/doc-mono, which this repository does not install: the builder reads
+// them by their FQN.
+registry.defineCategory('doc');
+const describedDef = registry.define<string>({
+  fqn: 'leyyo.doc.Description',
+  targets: ['class', 'method', 'field'],
+  category: 'doc',
+});
+const Described = describedDef.factory((text: string) => describedDef.decorate(text));
+
+@Described('The id of a stock item.')
+class StockIdDto {
+  @Described('The stock keeping unit.')
+  @Field('text')
+  sku!: string;
+}
+
+@Described('A stock item and how many are left.')
+class StockDto {
+  @Described('The stock keeping unit.')
+  @Field('text')
+  sku!: string;
+
+  @Described('How many are left.')
+  @Field('integer')
+  left!: number;
+}
+
+@Described('The stock of the shop.')
+@GrpcApi('shop.v1.StockService')
+class StockApi {
+  @Described('How many of an item are left.')
+  @Rpc()
+  @Input(StockIdDto)
+  @Output(StockDto)
+  getStock(input: StockIdDto): Promise<StockDto> {
+    return rpcContract(input);
+  }
+}
+
+describe('[10.4] comments of a contract', () => {
+  it('[10.4.1] the doc decorators become the comments, which buf lint asks for', () => {
+    const files = grpcContract.files(StockApi);
+    expect(files.proto).toContain('// The stock of the shop.\nservice StockService {');
+    expect(files.proto).toContain('  // How many of an item are left.\n  rpc GetStock(');
+    expect(files.proto).toContain('  // How many are left.\n  int64 left = 2;');
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-proto-'));
+    try {
+      const file = join(dir, files.protoPath);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, files.proto);
+      writeFileSync(
+        join(dir, 'buf.yaml'),
+        'version: v2\nlint:\n  use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC, COMMENT_MESSAGE, COMMENT_ENUM]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
+      );
+      let found = '';
+      try {
+        execFileSync('npx', ['buf', 'lint', dir], { stdio: 'pipe' });
+      } catch (e) {
+        found = String((e as { stdout: Buffer }).stdout);
+      }
+      expect(found).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 const pairs: readonly [string, () => GrpcServerProvider, () => GrpcClientProvider][] = [

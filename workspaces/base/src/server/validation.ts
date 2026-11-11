@@ -1,6 +1,6 @@
 import type { DescMessage, Message } from '@bufbuild/protobuf';
 import { pathToString } from '@bufbuild/protobuf/reflect';
-import { createValidator, type Validator } from '@bufbuild/protovalidate';
+import type { Validator } from '@bufbuild/protovalidate';
 import { BadRequestError, ErrorDef, setupError } from '@leyyo/core';
 
 /**
@@ -25,19 +25,20 @@ export interface MessageViolation {
 /** Checks the requests of proto-first services against their protovalidate rules. */
 export interface GrpcValidation {
   /**
-   * Checks a request; a message without rules always passes.
+   * Checks a request; a message without rules always passes. protovalidate (with its CEL and RE2
+   * engines) is loaded with the first request, never when the package is imported.
    * @throws {MessageInvalidError} when it breaks a rule.
    * @throws {DeveloperError} `leyyo.grpc.invalid-rules` when a rule cannot be compiled.
    */
-  check(schema: DescMessage, message: Message): void;
+  check(schema: DescMessage, message: Message): Promise<void>;
 }
 
 class GrpcValidationImpl implements GrpcValidation {
-  private _validator: Validator | undefined;
+  private _validator: Promise<Validator> | undefined;
 
-  check(schema: DescMessage, message: Message): void {
-    this._validator ??= createValidator();
-    const result = this._validator.validate(schema, message);
+  async check(schema: DescMessage, message: Message): Promise<void> {
+    this._validator ??= import('@bufbuild/protovalidate').then((m) => m.createValidator());
+    const result = (await this._validator).validate(schema, message);
     switch (result.kind) {
       case 'valid':
         return;

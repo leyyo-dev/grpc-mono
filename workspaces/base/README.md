@@ -80,6 +80,9 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
   with `{NAME}_UNSPECIFIED = 0`, `List<T>` → `repeated`, `Map<text, T>` → `map<string, T>`,
   `T | undefined` → `optional`. Anything else (tuples, other unions, generic DTOs) is the developer
   error `leyyo.grpc.contract.unsupported-type`.
+- Comments: the `@Description` of leyyo/doc-mono on the contract, its DTOs and their fields, and
+  the `@Summary` (or `@Description`) of a method become the comments of the `.proto`, which its
+  API document (`docs/api.md`, leyyo rule `mon.2.2.10`) and buf's `COMMENT_*` rules read.
 - Field and value numbers never change: they are kept in a generated module next to the `.proto`
   (`ProtoNumbers`), passed to `@GrpcApi`. A new field takes the next number; a removed one gives its
   number up for good (`reserved`).

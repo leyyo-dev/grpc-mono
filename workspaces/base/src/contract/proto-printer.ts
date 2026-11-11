@@ -21,28 +21,33 @@ class ProtoPrinterImpl implements ProtoPrinter {
       lines.push('');
       lines.push(...model.imports.map((i) => `import "${i}";`));
     }
-    lines.push('', `service ${model.service.name} {`);
+    lines.push('', ...this._comment(model.service.comment, ''), `service ${model.service.name} {`);
     for (const m of model.service.methods) {
+      lines.push(...this._comment(m.comment, '  '));
       const input = m.stream === 'client' || m.stream === 'bidi' ? `stream ${m.input}` : m.input;
       const output = m.stream === 'server' || m.stream === 'bidi' ? `stream ${m.output}` : m.output;
       lines.push(`  rpc ${m.name}(${input}) returns (${output});`);
     }
     lines.push('}');
     for (const message of model.messages) {
-      lines.push('', `message ${message.name} {`);
+      lines.push('', ...this._comment(message.comment, ''), `message ${message.name} {`);
       if (message.reserved.length > 0) {
         lines.push(`  reserved ${message.reserved.join(', ')};`);
       }
-      lines.push(...message.fields.map((f) => `  ${this._field(f)}`));
+      for (const f of message.fields) {
+        lines.push(...this._comment(f.comment, '  '), `  ${this._field(f)}`);
+      }
       lines.push('}');
     }
     for (const e of model.enums) {
-      lines.push('', `enum ${e.name} {`);
+      lines.push('', `// The values of ${e.name}.`, `enum ${e.name} {`);
       if (e.reserved.length > 0) {
         lines.push(`  reserved ${e.reserved.join(', ')};`);
       }
-      lines.push(`  ${this._unspecified(e.name)} = 0;`);
-      lines.push(...e.values.map((v) => `  ${v.name} = ${String(v.number)};`));
+      lines.push('  // Not set.', `  ${this._unspecified(e.name)} = 0;`);
+      for (const v of e.values) {
+        lines.push(`  // ${String(v.literal)}`, `  ${v.name} = ${String(v.number)};`);
+      }
       lines.push('}');
     }
     return `${lines.join('\n')}\n`;
@@ -57,6 +62,13 @@ class ProtoPrinterImpl implements ProtoPrinter {
       `export const ${name}: ProtoNumbers = ${JSON.stringify(numbers, null, 2)};`,
       '',
     ].join('\n');
+  }
+
+  /** The `//` lines of a comment, indented; none without one. */
+  private _comment(comment: string | undefined, indent: string): string[] {
+    return comment === undefined
+      ? []
+      : comment.split('\n').map((line) => `${indent}// ${line}`.trimEnd());
   }
 
   /** `ORDER_STATUS_UNSPECIFIED` of `OrderStatus`. */

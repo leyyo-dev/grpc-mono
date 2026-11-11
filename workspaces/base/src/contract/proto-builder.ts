@@ -4,6 +4,7 @@ import {
   fieldsOf,
   formatType,
   genericsOf,
+  registry,
   resolveType,
   setupError,
   substituteType,
@@ -35,11 +36,15 @@ export interface ProtoFieldModel {
   readonly label: 'single' | 'optional' | 'repeated' | 'map';
   readonly type: ProtoType;
   readonly value: ProtoValue;
+  /** Its comment: `@Description` of leyyo/doc-mono on the DTO field. */
+  readonly comment?: string;
 }
 
 /** A message, made of a DTO. */
 export interface ProtoMessageModel {
   readonly name: string;
+  /** Its comment: `@Description` of the DTO class. */
+  readonly comment?: string;
   readonly fields: readonly ProtoFieldModel[];
   readonly reserved: readonly number[];
 }
@@ -59,6 +64,8 @@ interface ProtoEnumModel {
 /** A method of the service. */
 interface ProtoMethodModel {
   readonly name: string;
+  /** Its comment: `@Summary` or `@Description` of the contract method. */
+  readonly comment?: string;
   /** The message names, `google.protobuf.Empty` without a type. */
   readonly input: string;
   readonly output: string;
@@ -71,7 +78,12 @@ export interface ProtoFileModel {
   readonly path: string;
   /** `orders.v1`. */
   readonly package: string;
-  readonly service: { readonly name: string; readonly methods: readonly ProtoMethodModel[] };
+  readonly service: {
+    readonly name: string;
+    /** Its comment: `@Description` of the contract class. */
+    readonly comment?: string;
+    readonly methods: readonly ProtoMethodModel[];
+  };
   readonly imports: readonly string[];
   readonly messages: readonly ProtoMessageModel[];
   readonly enums: readonly ProtoEnumModel[];
@@ -87,6 +99,32 @@ const IMPORTS = {
   [TIMESTAMP]: 'google/protobuf/timestamp.proto',
   [EMPTY]: 'google/protobuf/empty.proto',
 } as const;
+
+/**
+ * The text a doc decorator of leyyo/doc-mono gives a class or a member (`@Summary`,
+ * `@Description`), read by its FQN so this package does not depend on it.
+ */
+function docText(
+  cls: AnyClass,
+  member: string | undefined,
+  ...fqns: readonly string[]
+): string | undefined {
+  for (const fqn of fqns) {
+    const entry = registry.decoratorsOf(cls).find((e) => e.def.fqn === fqn && e.member === member);
+    if (typeof entry?.options === 'string' && entry.options.trim() !== '') {
+      return entry.options.trim();
+    }
+  }
+  return undefined;
+}
+
+const SUMMARY = 'leyyo.doc.Summary';
+
+/** `{ comment }` when there is one. */
+function withComment(comment: string | undefined): { readonly comment?: string } {
+  return comment === undefined ? {} : { comment };
+}
+const DESCRIPTION = 'leyyo.doc.Description';
 
 /** `orderId` → `order_id`, `OrderStatus` → `ORDER_STATUS` with `upper`. */
 function snake(name: string, upper = false): string {
@@ -133,6 +171,7 @@ class ProtoFileBuilder {
     const pkg = parts.join('.');
     const methods = rpcsOf(cls).map((rpc) => ({
       name: rpc.name,
+      ...withComment(docText(cls, rpc.member, SUMMARY, DESCRIPTION)),
       input: this._io(rpc.input, `${cls.name}.${rpc.member}`),
       output: this._io(rpc.output, `${cls.name}.${rpc.member}`),
       stream: rpc.stream,
@@ -147,7 +186,7 @@ class ProtoFileBuilder {
     return {
       path: `${parts.join('/')}/${snake(service)}.proto`,
       package: pkg,
-      service: { name: service, methods },
+      service: { name: service, ...withComment(docText(cls, undefined, DESCRIPTION)), methods },
       imports: [...this._imports].sort(),
       messages: [...this._messages.values()],
       enums: [...this._enums.values()],
@@ -214,10 +253,12 @@ class ProtoFileBuilder {
         label: isOptional && resolved.label === 'single' ? 'optional' : resolved.label,
         type: resolved.type,
         value: resolved.value,
+        ...withComment(docText(cls, spec.name, DESCRIPTION)),
       };
     });
     this._messages.set(name, {
       name,
+      ...withComment(docText(cls, undefined, DESCRIPTION)),
       fields,
       reserved: this._numbering.reservedOf('message', name),
     });

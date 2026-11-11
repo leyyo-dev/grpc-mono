@@ -5,22 +5,6 @@
 - [1][low] Add `@leyyo/grpc-web`: gRPC-Web for browsers on the `http-server` port (Connect's
   HTTP/1.1 handlers); front ends call through the gateway
 
-## Phases
-
-Phase 3, contracts (postponed 2026-11-06):
-
-- [14][low] Write the API document of the gRPC services from their `.proto` files (asked
-  2026-11-10; gRPC is outside OpenAPI and AsyncAPI of leyyo/doc-mono, its contract is the
-  `.proto`, kept in the service's `{name}-contracts`, leyyo rule `mon.2.2.6`).
-  - Generate the pages at build time with a buf plugin (`protoc-gen-doc` proposed: HTML or
-    Markdown from the comments of the `.proto` files), a step of `buf generate` next to the code.
-  - Decide where they are read: published with the `{name}-contracts` package, served by the service
-    next to its OpenAPI page, or sent to the central application with the other documents.
-  - Check the comments in `buf lint` (its `COMMENTS` rules), so no service, method or message is
-    left without a description.
-  - Server reflection (`.grpc({ reflection: true })`, since 2026-11-11) covers the tools at run time (`grpcurl`, Postman); this item is the
-    document people read.
-
 ## Later
 
 - [4][low] Add a fork per stream message (`ctx.9.5`): the messages of a stream run in the call's

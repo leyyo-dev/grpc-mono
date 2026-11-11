@@ -2,6 +2,7 @@ import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import {
   type AnyClass,
   asl,
+  BaseError,
   builtin,
   callEndpointTool,
   compileHandler,
@@ -162,9 +163,12 @@ interface Served {
  * The items of a stream, each made another way as it comes.
  * @yields {R} each item of `source` through `fn`.
  */
-async function* mapStream<T, R>(source: AsyncIterable<T>, fn: (item: T) => R): AsyncIterable<R> {
+async function* mapStream<T, R>(
+  source: AsyncIterable<T>,
+  fn: (item: T) => R | Promise<R>,
+): AsyncIterable<R> {
   for await (const item of source) {
-    yield fn(item);
+    yield await fn(item);
   }
 }
 
@@ -511,8 +515,8 @@ export class GrpcServer {
       view === undefined
         ? inbound.messages === undefined
           ? inbound.message
-          : mapStream(inbound.messages, (m) => {
-              grpcValidation.check(method.input, m);
+          : mapStream(inbound.messages, async (m) => {
+              await grpcValidation.check(method.input, m);
               return m;
             })
         : inbound.messages !== undefined
@@ -520,10 +524,17 @@ export class GrpcServer {
           : inbound.message === undefined
             ? {}
             : view.toPlain(inbound.message);
+    // Checked before the handler; a broken rule fails the call in its context, like a check.
+    let invalid: BaseError | undefined;
+    if (view === undefined && inbound.message !== undefined) {
+      await grpcValidation.check(method.input, inbound.message).catch((e: unknown) => {
+        invalid = BaseError.cast(e);
+      });
+    }
     const result = await served.plan.invoke(raw, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
-      if (view === undefined && inbound.message !== undefined) {
-        grpcValidation.check(method.input, inbound.message);
+      if (invalid !== undefined) {
+        throw invalid;
       }
     });
     if (!result.ok) {
