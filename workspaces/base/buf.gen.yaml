@@ -3,6 +3,10 @@ version: v2
 plugins:
   - local: protoc-gen-es
     out: src/gen
-    opt: [target=ts, import_extension=ts]
+    # buf.validate comes from @bufbuild/protovalidate, never generated here.
+    opt:
+      - target=ts
+      - import_extension=ts
+      - rewrite_imports=./buf/validate/**/*_pb.js:@bufbuild/protovalidate/gen
 inputs:
   - directory: proto

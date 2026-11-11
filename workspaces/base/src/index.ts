@@ -105,3 +105,9 @@ export {
   type GrpcProtoFiles,
 } from './contract/grpc-contract.ts';
 export type { ProtoNumbers, ProtoNumberSet } from './contract/proto-numbers.ts';
+export {
+  grpcValidation,
+  MessageInvalidError,
+  type GrpcValidation,
+  type MessageViolation,
+} from './server/validation.ts';

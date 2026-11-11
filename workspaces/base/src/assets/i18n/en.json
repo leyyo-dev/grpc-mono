@@ -2,6 +2,7 @@
   "leyyo.grpc.error": {
     "GrpcClientCanceledError": "{{path}} at {{target}} was canceled",
     "GrpcClientNetworkError": "{{path}} could not reach {{target}}",
-    "GrpcClientTimeoutError": "{{path}} at {{target}} did not answer within {{timeoutMs}} ms"
+    "GrpcClientTimeoutError": "{{path}} at {{target}} did not answer within {{timeoutMs}} ms",
+    "MessageInvalidError": "The request breaks the rules of {{message}}"
   }
 }

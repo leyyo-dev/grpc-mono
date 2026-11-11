@@ -33,6 +33,7 @@ import { grpcApiOf, isRpcEntry } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
 import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
+import { grpcValidation } from './validation.ts';
 import {
   GrpcServerProvider,
   type GrpcAddress,
@@ -504,9 +505,16 @@ export class GrpcServer {
     }
     served.observed();
     const view = served.view;
+    // A proto-first request is checked against its protovalidate rules (a code-first one is a DTO,
+    // checked by its @Input); a request of a stream as it comes.
     const raw =
       view === undefined
-        ? (inbound.messages ?? inbound.message)
+        ? inbound.messages === undefined
+          ? inbound.message
+          : mapStream(inbound.messages, (m) => {
+              grpcValidation.check(method.input, m);
+              return m;
+            })
         : inbound.messages !== undefined
           ? mapStream(inbound.messages, (m) => view.toPlain(m))
           : inbound.message === undefined
@@ -514,6 +522,9 @@ export class GrpcServer {
             : view.toPlain(inbound.message);
     const result = await served.plan.invoke(raw, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
+      if (view === undefined && inbound.message !== undefined) {
+        grpcValidation.check(method.input, inbound.message);
+      }
     });
     if (!result.ok) {
       return { ok: false, failure: grpcStatus.failureOf(result.body, result.status) };

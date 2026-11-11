@@ -9,11 +9,6 @@
 
 Phase 3, contracts (postponed 2026-11-06):
 
-- [3][mid] Add input validation (postponed 2026-11-06): generated messages are not DTO classes,
-  so the leyyo rules do not check them. Proposed: protovalidate (`buf.validate` options in the
-  `.proto`, `@bufbuild/protovalidate`), run by the server before the handler; a request that
-  fails is `INVALID_ARGUMENT` with a validation error of `@leyyo/core` (by its name, the failed
-  fields in its params, never the values).
 - [14][low] Write the API document of the gRPC services from their `.proto` files (asked
   2026-11-10; gRPC is outside OpenAPI and AsyncAPI of leyyo/doc-mono, its contract is the
   `.proto`, kept in the service's `{name}-contracts`, leyyo rule `mon.2.2.6`).

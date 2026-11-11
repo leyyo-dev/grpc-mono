@@ -43,6 +43,18 @@ for the running calls when it drains. Errors travel by their name, as a `google.
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+## Request rules
+
+The requests of a proto-first service are checked against the protovalidate rules of their
+message (`buf.validate` options in the `.proto`, `@bufbuild/protovalidate`) before the handler
+runs, each request of a stream as it comes. A request that breaks one is answered
+`INVALID_ARGUMENT` with `MessageInvalidError`, whose `violations` name the fields and the rules
+(`{ field: 'sku', rule: 'string.min_len' }`), never the values. A message without rules always
+passes. Generate the code with `buf.validate` imported from the package:
+`rewrite_imports=./buf/validate/**/*_pb.js:@bufbuild/protovalidate/gen` in `buf.gen.yaml`, and
+`buf.build/bufbuild/protovalidate` in the `deps` of `buf.yaml`. The requests of a code-first
+service are DTOs, checked by their `@Input`.
+
 ## Code first
 
 A service may also be written in TypeScript and its `.proto` generated from it, like the OpenAPI
