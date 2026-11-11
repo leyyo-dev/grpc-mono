@@ -101,6 +101,14 @@ are not counted.
 `INVALID_ARGUMENT`, ...). The labels carry the `grpc_` prefix because `@leyyo/app-infra` adds
 `service` (the application) to every metric. Without `@leyyo/app-infra` nothing is measured.
 
+## Server reflection
+
+`.grpc({ reflection: true })` serves the standard reflection protocol (`grpc.reflection.v1` and
+the older `v1alpha`), so `grpcurl` and Postman list the services and read their schemas without
+the `.proto` files: `grpcurl -plaintext localhost:50051 list`. It is off by default, as it shows
+the whole schema to whoever reaches the port; turn it on where only people of the team reach it.
+Extensions (proto2) are not reflected.
+
 ## Call endpoints on the hub
 
 The server and the clients report their methods with `callEndpointTool` of `@leyyo/core`, on the

@@ -30,6 +30,7 @@ import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
 import { grpcHealth } from './health.ts';
+import { grpcReflection } from './reflection.ts';
 import {
   GrpcServerProvider,
   type GrpcAddress,
@@ -339,6 +340,17 @@ export class GrpcServer {
     // A controller of its own for the health service wins over the built-in one.
     if (server.health && !services.has(health.service.typeName)) {
       server.addService(health);
+    }
+    if (server.reflection) {
+      const served = [...[...services.values()].map((s) => s.service)];
+      if (server.health && !services.has(health.service.typeName)) {
+        served.push(health.service);
+      }
+      const routes = grpcReflection.routes({ services: () => reflected });
+      const reflected = [...served, ...routes.map((r) => r.service)];
+      for (const route of routes) {
+        server.addService(route);
+      }
     }
     this._provider = server;
     logger.named('leyyo.grpc.GrpcServer').info('grpc server mounted', {

@@ -37,7 +37,7 @@ Phase 3, contracts (postponed 2026-11-06):
     next to its OpenAPI page, or sent to the central application with the other documents.
   - Check the comments in `buf lint` (its `COMMENTS` rules), so no service, method or message is
     left without a description.
-  - Server reflection ([5]) covers the tools at run time (`grpcurl`, Postman); this item is the
+  - Server reflection (`.grpc({ reflection: true })`, since 2026-11-11) covers the tools at run time (`grpcurl`, Postman); this item is the
     document people read.
 
 ## Later
@@ -45,8 +45,6 @@ Phase 3, contracts (postponed 2026-11-06):
 - [4][low] Add a fork per stream message (`ctx.9.5`): the messages of a stream run in the call's
   context; a message context of its own (its own id, values set per message) needs the handler to
   be called per message, or a hook of the core.
-- [5][mid] Add health checking (`grpc.health.v1`) with leyyo/app-mono's health, for the gRPC
-  probes of Kubernetes; server reflection, for `grpcurl` and Postman.
 - [6][low] Send error texts in the caller's language (`localizeErrorReply` of HTTP has no gRPC
   twin yet).
 - [7][low] Run `@Authenticate` and the other middleware of leyyo/caller-mono on gRPC, once they

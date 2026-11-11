@@ -67,6 +67,12 @@ export interface GrpcServerOptions {
    * with `isClientCertRequired` for mutual TLS. Plaintext without it (TLS ends before the service).
    */
   readonly tls?: GrpcTls;
+  /**
+   * Whether the server answers the standard reflection protocol (`grpc.reflection.v1` and
+   * `v1alpha`), so `grpcurl` and Postman read its services without the `.proto` files; `false` by
+   * default, as it shows the whole schema to whoever reaches the port.
+   */
+  readonly reflection?: boolean;
 }
 
 /** Options a gRPC server setup collects, by setup method. */
@@ -118,6 +124,8 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly health: boolean;
   /** The TLS of the server; plaintext without it. */
   readonly tls: GrpcTls | undefined;
+  /** Whether the server answers the reflection protocol. */
+  readonly reflection: boolean;
 
   /**
    * Takes the technology, the name and the options every gRPC server shares.
@@ -146,6 +154,7 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
       grpcTlsTool.check(options.tls, 'server');
     }
     this.tls = options.tls;
+    this.reflection = options.reflection ?? false;
   }
 
   /** Serves a service; called for every service before `listen`. */

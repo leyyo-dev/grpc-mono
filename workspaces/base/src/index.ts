@@ -43,6 +43,13 @@ export {
   type HealthCheckRequest,
   type HealthCheckResponse,
 } from './gen/grpc/health/v1/health_pb.ts';
+export {
+  ServerReflection,
+  ServerReflectionRequestSchema,
+  ServerReflectionResponseSchema,
+  type ServerReflectionRequest,
+  type ServerReflectionResponse,
+} from './gen/grpc/reflection/v1/reflection_pb.ts';
 
 // The metrics of the server, measured once @leyyo/app-infra is loaded.
 export { grpcMetrics, type GrpcMetrics, type MetricFactory } from './metrics.ts';
@@ -72,3 +79,8 @@ export {
   type GrpcClientPool,
 } from './client/client.ts';
 export { grpcTlsTool, type GrpcTls, type GrpcTlsTool } from './wire/tls-tool.ts';
+export {
+  grpcReflection,
+  type GrpcReflection,
+  type GrpcReflectionTarget,
+} from './server/reflection.ts';
