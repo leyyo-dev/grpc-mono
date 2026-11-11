@@ -9,24 +9,10 @@
 
 Phase 3, contracts (postponed 2026-11-06):
 
-- [2][mid] Decide where the `.proto` files of services live and how other languages get them.
-  Proposed: a `proto/` folder in each service's `{name}-types` workspace, generated into its
-  `src/gen`, `buf lint` and `buf breaking` in its `npm run check`, the `.proto` files published
-  with the package (`files: ["dist", "proto"]`), other languages reading them from the GitHub
-  repository (buf takes a git repository as a dependency). The Buf Schema Registry (buf.build:
-  versioned modules and generated SDKs per language, private modules on paid plans) later, when
-  many consumers of other languages come. Not `src/assets`: the files are build inputs that buf
-  checks, not files read at run time (`ast`). The decision goes into the leyyo rules.
-  - Leyyo runs no registry of its own (weighed 2026-11-10): it gives the layout, the checks and
-    the files inside the npm package; the developer picks the registry (npm, a git repository,
-    the Buf Schema Registry, an Artifactory) and pushes with an account and a token of their own.
-    A command of the leyyo CLI may call `buf push` with that token; it keeps no credentials.
-  - The central application of the hub may list which service serves which version of a
-    `.proto` (a declaration sent upstream); a catalog, never the source of the files.
 - [15][mid] Finish code-first contracts (`@GrpcApi`, built 2026-11-11): a client that takes and
   gives DTOs of the contract (`GrpcClient` of `grpcContract.viewOf(...).service` uses messages
-  today); `buf lint` and `buf breaking` of the generated `.proto` in the check of a `{name}-types`
-  package; the decision of [2] for proto-first services.
+  today); `buf lint` and `buf breaking` of the generated `.proto` in the check of a
+  `{name}-contracts` package (leyyo rule `mon.2.2.7`).
 - [3][mid] Add input validation (postponed 2026-11-06): generated messages are not DTO classes,
   so the leyyo rules do not check them. Proposed: protovalidate (`buf.validate` options in the
   `.proto`, `@bufbuild/protovalidate`), run by the server before the handler; a request that
@@ -34,10 +20,10 @@ Phase 3, contracts (postponed 2026-11-06):
   fields in its params, never the values).
 - [14][low] Write the API document of the gRPC services from their `.proto` files (asked
   2026-11-10; gRPC is outside OpenAPI and AsyncAPI of leyyo/doc-mono, its contract is the
-  `.proto`). After [2]: the files must have their place first.
+  `.proto`, kept in the service's `{name}-contracts`, leyyo rule `mon.2.2.6`).
   - Generate the pages at build time with a buf plugin (`protoc-gen-doc` proposed: HTML or
     Markdown from the comments of the `.proto` files), a step of `buf generate` next to the code.
-  - Decide where they are read: published with the `{name}-types` package, served by the service
+  - Decide where they are read: published with the `{name}-contracts` package, served by the service
     next to its OpenAPI page, or sent to the central application with the other documents.
   - Check the comments in `buf lint` (its `COMMENTS` rules), so no service, method or message is
     left without a description.
