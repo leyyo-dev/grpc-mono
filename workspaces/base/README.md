@@ -80,3 +80,18 @@ are not counted.
 `.proto` names it (`GetOrder`), `grpc_code` the name of the status code (`OK`, `NOT_FOUND`,
 `INVALID_ARGUMENT`, ...). The labels carry the `grpc_` prefix because `@leyyo/app-infra` adds
 `service` (the application) to every metric. Without `@leyyo/app-infra` nothing is measured.
+
+## Call endpoints on the hub
+
+The server and the clients report their methods with `callEndpointTool` of `@leyyo/core`, on the
+hub's area `calls` (`grpc.endpoint-declared`, `grpc.endpoint-observed`), so the central
+application draws who calls whom. The target is always the method's template,
+`orders.v1.OrderService/GetOrder`, never an address; `tech` is the library of the provider
+(`grpc-js`, `connect`).
+
+- Server: every method a controller serves is declared when it is mounted (`role: 'server'`); the
+  built-in health service is not.
+- Client: every method of a client's service is declared when the client is attached, or at the
+  start when the provider comes later (`role: 'client'`, `source`: the client's name).
+- The first call a method serves or makes reports it as observed; every call after it is one
+  boolean write. Metadata only: counts and durations are in the metrics.

@@ -3,6 +3,7 @@ import {
   type AnyClass,
   asl,
   builtin,
+  callEndpointTool,
   compileHandler,
   type CompileOptions,
   correlation,
@@ -144,6 +145,8 @@ interface Served {
   readonly method: DescMethod;
   readonly plan: HandlerPlan;
   readonly target: string;
+  /** Marks the method's endpoint used on the hub (`callEndpointTool`). */
+  readonly observed: () => void;
 }
 
 /** Runs `fn` in the context of the call. */
@@ -302,7 +305,20 @@ export class GrpcServer {
             },
           );
         }
-        this._served.set(path, { method, plan: compileHandler(cls, member, compile), target });
+        // The method as a call endpoint on the hub: its template, never the address.
+        const endpoint = {
+          area: 'grpc',
+          tech: server.tech,
+          role: 'server',
+          target: `${service.typeName}/${method.name}`,
+        } as const;
+        callEndpointTool.declare(endpoint);
+        this._served.set(path, {
+          method,
+          plan: compileHandler(cls, member, compile),
+          target,
+          observed: callEndpointTool.observer(endpoint),
+        });
         const found = services.get(service.typeName) ?? { service, methods: [] };
         found.methods.push(method);
         services.set(service.typeName, found);
@@ -441,6 +457,7 @@ export class GrpcServer {
         }),
       );
     }
+    served.observed();
     const result = await served.plan.invoke(inbound.messages ?? inbound.message, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
     });

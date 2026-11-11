@@ -10,6 +10,7 @@ import {
 import {
   attachGuard,
   type BaseError,
+  callEndpointTool,
   correlation,
   DeveloperError,
   httpErrorRegistry,
@@ -89,6 +90,39 @@ const KINDS: Readonly<Record<DescMethod['methodKind'], string>> = {
   client_streaming: 'client-streaming',
   bidi_streaming: 'bidi',
 };
+
+/**
+ * The methods of each client as call endpoints on the hub (`callEndpointTool`): declared once per
+ * client, with the library of the provider, and marked used on every call. The target is the
+ * method's template (`orders.OrderService/GetOrder`), never the address; the source is the
+ * client's name.
+ */
+class ClientEndpoints {
+  private readonly _observers = new WeakMap<GrpcClient, Map<string, () => void>>();
+
+  /** Declares the methods of `client` the first time; the markers by method name. */
+  of(client: GrpcClient, tech: string): Map<string, () => void> {
+    let observers = this._observers.get(client);
+    if (observers === undefined) {
+      observers = new Map();
+      for (const method of client.service.methods) {
+        const endpoint = {
+          area: 'grpc',
+          tech,
+          role: 'client',
+          target: `${client.service.typeName}/${method.name}`,
+          source: client.name,
+        } as const;
+        callEndpointTool.declare(endpoint);
+        observers.set(method.name, callEndpointTool.observer(endpoint));
+      }
+      this._observers.set(client, observers);
+    }
+    return observers;
+  }
+}
+
+const clientEndpoints = new ClientEndpoints();
 
 const TARGET = /^[A-Za-z0-9.-]+:\d{1,5}$|^\[[0-9a-fA-F:]+\]:\d{1,5}$/;
 const METADATA_KEY = /^[a-z0-9][a-z0-9._-]*$/;
@@ -288,6 +322,7 @@ export class GrpcClient<S extends DescService = DescService> {
     if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
       propagation.toHeaders(metadata);
     }
+    clientEndpoints.of(this, sender.tech).get(method.name)?.();
     this._channel ??= sender.open(this.target);
     return {
       method,
@@ -418,18 +453,29 @@ class GrpcClientPoolImpl implements GrpcClientPool {
       );
     }
     this._clients.set(client.name, client);
+    // Declared now when the provider is there, otherwise at the start (`verify`).
+    const sender = provider.find(GrpcClientProvider);
+    if (sender !== undefined) {
+      clientEndpoints.of(client, sender.tech);
+    }
   }
 
   /**
-   * Attaches every setup left without `.attach()`, then stops the start when clients have no
-   * provider.
+   * Attaches every setup left without `.attach()`, declares the methods of every client as call
+   * endpoints, then stops the start when clients have no provider.
    * @throws {DeveloperError} the errors of `attach()`, `leyyo.grpc.client.no-provider`.
    */
   verify(): void {
     for (const setup of [...this._pending]) {
       (setup as { attach(): unknown }).attach();
     }
-    if (this._clients.size > 0 && provider.find(GrpcClientProvider) === undefined) {
+    const sender = provider.find(GrpcClientProvider);
+    if (sender !== undefined) {
+      for (const client of this._clients.values()) {
+        clientEndpoints.of(client, sender.tech);
+      }
+    }
+    if (this._clients.size > 0 && sender === undefined) {
       throw setupError(
         'leyyo.grpc.client.no-provider',
         'There are gRPC clients but no gRPC client provider; attach one, e.g. GrpcJsClientProvider.create().attach()',
