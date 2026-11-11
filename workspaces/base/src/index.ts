@@ -84,3 +84,24 @@ export {
   type GrpcReflection,
   type GrpcReflectionTarget,
 } from './server/reflection.ts';
+
+// Code first: a contract written in TypeScript, its .proto generated from it.
+export {
+  GrpcApi,
+  grpcApiOf,
+  Rpc,
+  rpcContract,
+  rpcsOf,
+  type GrpcApiOptions,
+  type GrpcApiSpec,
+  type GrpcRpc,
+  type RpcOptions,
+  type RpcStream,
+} from './contract/grpc-api.ts';
+export {
+  grpcContract,
+  type GrpcContract,
+  type GrpcContractView,
+  type GrpcProtoFiles,
+} from './contract/grpc-contract.ts';
+export type { ProtoNumbers, ProtoNumberSet } from './contract/proto-numbers.ts';

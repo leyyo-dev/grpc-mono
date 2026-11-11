@@ -29,6 +29,8 @@ import { messageTool } from '../wire/message.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
+import { grpcApiOf, isRpcEntry } from '../contract/grpc-api.ts';
+import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
 import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
 import {
@@ -85,18 +87,19 @@ const TYPES: Readonly<Record<DescMethod['methodKind'], string>> = {
 };
 
 const controllerDef = builtin('leyyo.grpc.GrpcController', () =>
-  defineHost<DescService>({
+  defineHost<DescService | AnyClass>({
     fqn: 'leyyo.grpc.GrpcController',
     context: 'grpc',
     stereotype: 'grpc-controller',
     validate: (service) => {
-      if ((service as Partial<DescService> | undefined)?.kind !== 'service') {
+      const isContract = typeof service === 'function' && grpcApiOf(service) !== undefined;
+      if (!isContract && (service as Partial<DescService> | undefined)?.kind !== 'service') {
         throw setupError(
           'leyyo.grpc.invalid-service',
-          '@GrpcController takes the generated service, e.g. @GrpcController(OrderService)',
+          '@GrpcController takes the generated service or a contract, e.g. @GrpcController(OrderService)',
           {
             hint: '@GrpcController serves the methods of one gRPC service, described by the service descriptor protobuf-es generates from the .proto.',
-            fix: 'Pass the generated service, not its schema, a message or a string: @GrpcController(OrderService), with OrderService imported from the *_pb.ts file protobuf-es generated.',
+            fix: 'Pass the generated service, not its schema, a message or a string: @GrpcController(OrderService), with OrderService imported from the *_pb.ts file protobuf-es generated; or a code-first contract, a class with @GrpcApi: @GrpcController(OrderApi).',
           },
         );
       }
@@ -126,9 +129,11 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
 
 /**
  * A class whose methods serve the methods of a gRPC service: `@GrpcController(OrderService)`,
- * with the service generated from the `.proto` (protobuf-es). Controllers are injectable.
+ * with the service generated from the `.proto` (protobuf-es), its methods marked `@GrpcMethod`;
+ * or `@GrpcController(OrderApi)` with a code-first contract it extends, whose `@Rpc` methods it
+ * overrides and whose handlers take and give DTOs. Controllers are injectable.
  */
-export const GrpcController = controllerDef.factory((service: DescService) =>
+export const GrpcController = controllerDef.factory((service: DescService | AnyClass) =>
   controllerDef.decorate(service),
 );
 
@@ -148,6 +153,18 @@ interface Served {
   readonly target: string;
   /** Marks the method's endpoint used on the hub (`callEndpointTool`). */
   readonly observed: () => void;
+  /** The code-first contract: its messages become DTO data and back. */
+  readonly view: GrpcContractView | undefined;
+}
+
+/**
+ * The items of a stream, each made another way as it comes.
+ * @yields {R} each item of `source` through `fn`.
+ */
+async function* mapStream<T, R>(source: AsyncIterable<T>, fn: (item: T) => R): AsyncIterable<R> {
+  for await (const item of source) {
+    yield fn(item);
+  }
 }
 
 /** Runs `fn` in the context of the call. */
@@ -167,6 +184,7 @@ class OutputStream implements GrpcStream {
   private readonly _signal: AbortSignal;
   private readonly _within: Within;
   private readonly _ended: (code: number) => void;
+  private readonly _view: GrpcContractView | undefined;
 
   constructor(
     source: AsyncIterable<unknown>,
@@ -174,7 +192,9 @@ class OutputStream implements GrpcStream {
     signal: AbortSignal,
     within: Within,
     ended: (code: number) => void,
+    view?: GrpcContractView,
   ) {
+    this._view = view;
     this._source = source;
     this._method = method;
     this._signal = signal;
@@ -196,7 +216,10 @@ class OutputStream implements GrpcStream {
             isDone = true;
             return;
           }
-          message = messageTool.restore(this._method.output, next.value);
+          message =
+            this._view === undefined
+              ? messageTool.restore(this._method.output, next.value)
+              : this._view.fromPlain(this._method.output, next.value);
         } catch (e) {
           isDone = true;
           this.failure = await this._within(() => Promise.resolve(failureOf(e, false)));
@@ -287,8 +310,17 @@ export class GrpcServer {
     const services = new Map<string, { service: DescService; methods: DescMethod[] }>();
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
-      const service = host?.options as DescService;
-      for (const entry of registry.decoratorsOf(cls, { def: methodDef })) {
+      const given = host?.options as DescService | AnyClass;
+      const view = typeof given === 'function' ? grpcContract.viewOf(given) : undefined;
+      const service = view?.service ?? (given as DescService);
+      const methodEntries =
+        view === undefined
+          ? registry.decoratorsOf(cls, { def: methodDef })
+          : registry
+              .decoratorsOf(cls)
+              .filter((e) => e.member !== undefined && isRpcEntry(e))
+              .map((e) => ({ ...e, options: e.member }));
+      for (const entry of methodEntries) {
         const member = entry.member ?? '';
         const target = `${cls.name}.${member}`;
         const method = this._methodOf(service, entry.options as string, target);
@@ -319,6 +351,7 @@ export class GrpcServer {
           plan: compileHandler(cls, member, compile),
           target,
           observed: callEndpointTool.observer(endpoint),
+          view,
         });
         const found = services.get(service.typeName) ?? { service, methods: [] };
         found.methods.push(method);
@@ -470,7 +503,16 @@ export class GrpcServer {
       );
     }
     served.observed();
-    const result = await served.plan.invoke(inbound.messages ?? inbound.message, (ctx) => {
+    const view = served.view;
+    const raw =
+      view === undefined
+        ? (inbound.messages ?? inbound.message)
+        : inbound.messages !== undefined
+          ? mapStream(inbound.messages, (m) => view.toPlain(m))
+          : inbound.message === undefined
+            ? {}
+            : view.toPlain(inbound.message);
+    const result = await served.plan.invoke(raw, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
     });
     if (!result.ok) {
@@ -501,11 +543,17 @@ export class GrpcServer {
       const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;
       return {
         ok: true,
-        stream: new OutputStream(stream, method, inbound.signal, within, handled),
+        stream: new OutputStream(stream, method, inbound.signal, within, handled, view),
       };
     }
     try {
-      return { ok: true, message: messageTool.restore(method.output, result.body) };
+      return {
+        ok: true,
+        message:
+          view === undefined
+            ? messageTool.restore(method.output, result.body)
+            : view.fromPlain(method.output, result.body),
+      };
     } catch (e) {
       return this._failed(e);
     }

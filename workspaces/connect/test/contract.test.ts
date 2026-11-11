@@ -1,0 +1,248 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { defineLiteral, Field, Input, Output, provider, testResets } from '@leyyo/core';
+import {
+  GrpcApi,
+  GrpcClient,
+  type GrpcClientProvider,
+  grpcContract,
+  GrpcController,
+  grpcServer,
+  type GrpcServerProvider,
+  type ProtoNumbers,
+  Rpc,
+  rpcContract,
+} from '@leyyo/grpc';
+import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
+import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
+
+// samet-define:literal
+const ITEMS = ['draft', 'paid', 'shipped'] as const;
+type OrderState = (typeof ITEMS)[number];
+const OrderStateItems: readonly [OrderState, ...OrderState[]] = ITEMS;
+defineLiteral([...OrderStateItems], 'test.grpc.contract.OrderState');
+
+class LineDto {
+  @Field('text') sku!: string;
+  @Field('integer') quantity!: number;
+}
+
+class OrderIdDto {
+  @Field('integer') orderId!: number;
+}
+
+class OrderDto {
+  @Field('integer') id!: number;
+  @Field('text') title!: string;
+  @Field('number') total!: number;
+  @Field('boolean') isPaid!: boolean;
+  @Field('bigint') bigTotal!: bigint;
+  @Field('date') createdAt!: Date;
+  @Field('test.grpc.contract.OrderState') state!: OrderState;
+  @Field('List<test.grpc.contract.LineDto>') lines!: LineDto[];
+  @Field('Map<text, integer>') stock!: Map<string, number>;
+  @Field('text | undefined') note?: string;
+  @Field("'low' | 'high'") priority!: 'low' | 'high';
+}
+
+// The DTOs are named by FQN in the field types above.
+import { setFqn } from '@leyyo/core';
+setFqn(LineDto, 'test.grpc.contract.LineDto');
+
+const numbers: ProtoNumbers = {
+  messages: {
+    LineDto: { numbers: { sku: 1, quantity: 2 }, reserved: [] },
+    OrderDto: {
+      numbers: {
+        id: 1,
+        title: 2,
+        total: 3,
+        isPaid: 4,
+        bigTotal: 5,
+        createdAt: 6,
+        state: 7,
+        lines: 8,
+        stock: 9,
+        note: 10,
+        priority: 11,
+      },
+      reserved: [],
+    },
+    OrderIdDto: { numbers: { orderId: 1 }, reserved: [] },
+  },
+  enums: {
+    OrderDtoPriority: {
+      numbers: { ORDER_DTO_PRIORITY_LOW: 1, ORDER_DTO_PRIORITY_HIGH: 2 },
+      reserved: [],
+    },
+    OrderState: {
+      numbers: { ORDER_STATE_DRAFT: 1, ORDER_STATE_PAID: 2, ORDER_STATE_SHIPPED: 3 },
+      reserved: [],
+    },
+  },
+};
+
+@GrpcApi('shop.v1.OrderService', { numbers })
+class OrderApi {
+  @Rpc()
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  getOrder(input: OrderIdDto): Promise<OrderDto> {
+    return rpcContract(input);
+  }
+
+  @Rpc({ stream: 'server' })
+  @Input(OrderIdDto)
+  @Output(LineDto)
+  watchLines(input: OrderIdDto): AsyncIterable<LineDto> {
+    return rpcContract(input);
+  }
+}
+
+const CREATED = new Date('2026-11-11T10:00:00.250Z');
+
+@GrpcController(OrderApi)
+class OrderGrpc extends OrderApi {
+  override getOrder(input: OrderIdDto): Promise<OrderDto> {
+    return Promise.resolve(
+      Object.assign(new OrderDto(), {
+        id: input.orderId,
+        title: 'desk',
+        total: 12.5,
+        isPaid: true,
+        bigTotal: 9007199254740993n,
+        createdAt: CREATED,
+        state: 'paid',
+        lines: [Object.assign(new LineDto(), { sku: 'a-1', quantity: 2 })],
+        stock: new Map([['a-1', 7]]),
+        priority: 'high',
+      }),
+    );
+  }
+
+  override async *watchLines(input: OrderIdDto): AsyncIterable<LineDto> {
+    for (let i = 1; i <= 2; i++) {
+      await Promise.resolve();
+      yield Object.assign(new LineDto(), { sku: `l-${String(input.orderId)}`, quantity: i });
+    }
+  }
+}
+
+afterEach(async () => {
+  await grpcServer.close();
+  await testResets.$testRun();
+  provider.$testClear('grpc-server');
+  provider.$testClear('grpc-client');
+});
+
+describe('[10.1] the .proto of a contract', () => {
+  it('[10.1.1] maps every field type, keeps the given numbers and compiles with buf', () => {
+    const files = grpcContract.files(OrderApi, numbers);
+    expect(files.protoPath).toBe('shop/v1/order_service.proto');
+    expect(files.numbersPath).toBe('order-service.numbers.ts');
+    expect(files.proto).toContain('package shop.v1;');
+    expect(files.proto).toContain('import "google/protobuf/timestamp.proto";');
+    expect(files.proto).toContain('rpc GetOrder(OrderIdDto) returns (OrderDto);');
+    expect(files.proto).toContain('rpc WatchLines(OrderIdDto) returns (stream LineDto);');
+    for (const line of [
+      'int64 id = 1;',
+      'string title = 2;',
+      'double total = 3;',
+      'bool is_paid = 4;',
+      'int64 big_total = 5;',
+      'google.protobuf.Timestamp created_at = 6;',
+      'OrderState state = 7;',
+      'repeated LineDto lines = 8;',
+      'map<string, int64> stock = 9;',
+      'optional string note = 10;',
+      'OrderDtoPriority priority = 11;',
+      'ORDER_STATE_UNSPECIFIED = 0;',
+      'ORDER_STATE_PAID = 2;',
+    ]) {
+      expect(files.proto).toContain(line);
+    }
+    // buf compiles it, so other languages can generate from it.
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-proto-'));
+    try {
+      const file = join(dir, files.protoPath);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, files.proto);
+      writeFileSync(join(dir, 'buf.yaml'), 'version: v2\n');
+      execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
+    const changed: ProtoNumbers = {
+      ...numbers,
+      messages: {
+        ...numbers.messages,
+        LineDto: { numbers: { sku: 1, quantity: 2, oldField: 3 }, reserved: [4] },
+      },
+    };
+    const files = grpcContract.files(OrderApi, changed);
+    expect(files.proto).toContain('reserved 3, 4;');
+    expect(files.numbers).toMatch(
+      /"LineDto": \{\s*"numbers": \{[^}]*\},\s*"reserved": \[\s*3,\s*4\s*\]/,
+    );
+    expect(files.numbers).not.toContain('oldField');
+    const fresh = grpcContract.files(OrderApi, undefined);
+    expect(fresh.numbers).toContain('export const orderServiceNumbers: ProtoNumbers =');
+  });
+});
+
+const pairs: readonly [string, () => GrpcServerProvider, () => GrpcClientProvider][] = [
+  [
+    'grpc-js',
+    () => GrpcJsServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach(),
+    () => GrpcJsClientProvider.create().attach(),
+  ],
+  [
+    'connect',
+    () => ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach(),
+    () => ConnectClientProvider.create().attach(),
+  ],
+];
+
+for (const [index, [tech, server, client]] of pairs.entries()) {
+  const suite = index + 2;
+
+  describe(`[10.${String(suite)}] a contract served by ${tech}`, () => {
+    it(`[10.${String(suite)}.1] the handler takes and gives DTOs; the client reads the messages`, async () => {
+      server();
+      client();
+      grpcServer.mount({ controllers: [OrderGrpc] });
+      const address = await grpcServer.listen();
+      const { service } = grpcContract.viewOf(OrderApi);
+      const orders = GrpcClient.create('orders')
+        .service(service)
+        .target(`127.0.0.1:${String(address?.port)}`)
+        .options({ timeoutMs: 5_000 })
+        .attach();
+      const order = (await orders.call('getOrder', { orderId: 7n })) as unknown as Record<
+        string,
+        unknown
+      >;
+      expect(order['id']).toBe(7n);
+      expect(order['title']).toBe('desk');
+      expect(order['bigTotal']).toBe(9007199254740993n);
+      expect(order['state']).toBe(2);
+      expect(order['priority']).toBe(2);
+      expect((order['createdAt'] as { seconds: bigint }).seconds).toBe(
+        BigInt(Math.floor(CREATED.getTime() / 1000)),
+      );
+      expect(order['stock']).toEqual({ 'a-1': 7n });
+      expect(order['note']).toBeUndefined();
+      const lines: unknown[] = [];
+      for await (const line of orders.callServerStream('watchLines', { orderId: 3n })) {
+        lines.push((line as unknown as { quantity: bigint }).quantity);
+      }
+      expect(lines).toEqual([1n, 2n]);
+    });
+  });
+}

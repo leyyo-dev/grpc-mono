@@ -43,6 +43,53 @@ for the running calls when it drains. Errors travel by their name, as a `google.
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+## Code first
+
+A service may also be written in TypeScript and its `.proto` generated from it, like the OpenAPI
+document of an HTTP contract. The contract lives in the service's `{name}-types` package:
+
+```ts
+@GrpcApi('orders.v1.OrderService', { numbers: orderServiceNumbers })
+export class OrderApi {
+  @Rpc() @Input(OrderIdDto) @Output(OrderDto)
+  getOrder(input: OrderIdDto): Promise<OrderDto> { return rpcContract(input); }
+
+  @Rpc({ stream: 'server' }) @Input(OrderIdDto) @Output(LineDto)
+  watchLines(input: OrderIdDto): AsyncIterable<LineDto> { return rpcContract(input); }
+}
+
+@GrpcController(OrderApi)
+export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
+```
+
+- Types: `text` → `string`, `number` → `double`, `integer` and `bigint` → `int64`, `boolean` →
+  `bool`, `date` → `google.protobuf.Timestamp`, a DTO → a message, a literal or an enum → an enum
+  with `{NAME}_UNSPECIFIED = 0`, `List<T>` → `repeated`, `Map<text, T>` → `map<string, T>`,
+  `T | undefined` → `optional`. Anything else (tuples, other unions, generic DTOs) is the developer
+  error `leyyo.grpc.contract.unsupported-type`.
+- Field and value numbers never change: they are kept in a generated module next to the `.proto`
+  (`ProtoNumbers`), passed to `@GrpcApi`. A new field takes the next number; a removed one gives its
+  number up for good (`reserved`).
+- The files are written by a test of the package, so `npm run check` fails when they are out of
+  date and `npm run test:fix` writes them again; commit both, and publish `proto/` with the
+  package (`files: ["dist", "proto"]`) for other languages:
+
+```ts
+import { orderServiceNumbers } from '../src/gen/order-service.numbers.ts';
+
+test('[1.1.1] the .proto of OrderApi is up to date', async () => {
+  const files = grpcContract.files(OrderApi, orderServiceNumbers);
+  await expect(files.proto).toMatchFileSnapshot(`../proto/${files.protoPath}`);
+  await expect(files.numbers).toMatchFileSnapshot(`../src/gen/${files.numbersPath}`);
+});
+```
+
+- The first time, before the numbers module exists, call `grpcContract.files(OrderApi)` and add
+  the numbers to `@GrpcApi` once it is written; a contract served without numbers is the developer
+  error `leyyo.grpc.contract.no-numbers`.
+- A client calls it with `grpcContract.viewOf(OrderApi).service`; its requests and answers are
+  messages for now.
+
 ## TLS
 
 Inside the cluster calls are plaintext. A call that leaves it gives the client `tls`: `true`
