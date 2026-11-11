@@ -6,7 +6,6 @@
   twin yet).
 - [7][low] Run `@Authenticate` and the other middleware of leyyo/caller-mono on gRPC, once they
   take `grpc` calls.
-- [8][low] Add `leyyo generate grpc-controller` and a `buf generate` step in leyyo/cli-mono.
 - [9][low] Add the gRPC port to the Kubernetes yaml and the gateway (the devops topic).
 - [11][low] Add `durationThreshold` to the `grpc-client` provider and to `GrpcClient`, as in
   `http-client`.
