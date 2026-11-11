@@ -8,6 +8,7 @@ export {
   type ConnectServerOptions,
   type ConnectServerSetupOptions,
 } from './connect-server.ts';
+export { connectServices, type ConnectServices } from './connect-services.ts';
 export {
   ConnectClientProvider,
   ConnectClientSetup,

@@ -9,11 +9,12 @@ in `docs/design.md`, the later phases in `docs/todo.md`. The developer tools (bu
 publish, banner, generate) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing
 a CI runs needs it.
 
-| Folder               | Package               | Role                                             |
-| -------------------- | --------------------- | ------------------------------------------------ |
-| `workspaces/base`    | `@leyyo/grpc`         | both areas, controllers, clients, suites         |
-| `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`   |
-| `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider` |
+| Folder               | Package               | Role                                                   |
+| -------------------- | --------------------- | ------------------------------------------------------ |
+| `workspaces/base`    | `@leyyo/grpc`         | both areas, controllers, clients, suites               |
+| `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`         |
+| `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider`       |
+| `workspaces/web`     | `@leyyo/grpc-web`     | `grpcWeb`, `GrpcWebHost` (gRPC-Web on `@leyyo/server`) |
 
 ## Dependencies
 

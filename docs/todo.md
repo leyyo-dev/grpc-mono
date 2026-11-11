@@ -1,10 +1,5 @@
 # Todo
 
-## Workspaces
-
-- [1][low] Add `@leyyo/grpc-web`: gRPC-Web for browsers on the `http-server` port (Connect's
-  HTTP/1.1 handlers); front ends call through the gateway
-
 ## Later
 
 - [4][low] Add a fork per stream message (`ctx.9.5`): the messages of a stream run in the call's

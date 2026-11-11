@@ -10,6 +10,7 @@ their base package and their providers. Decided on 2026-11-06.
 | `workspaces/base`    | `@leyyo/grpc`         | both areas, handlers, server, clients, errors, suites |
 | `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`        |
 | `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider`      |
+| `workspaces/web`     | `@leyyo/grpc-web`     | `grpcWeb`, `GrpcWebHost`: gRPC-Web on the HTTP server |
 
 - Two areas, like HTTP (`http-server` of leyyo/server-mono, `http-client` of leyyo/http-mono):
   `grpc-server` takes calls in, `grpc-client` sends them. Both live in this repository, so the

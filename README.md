@@ -29,6 +29,7 @@ Workspaces (all share one version):
   (`x-be-component`).
 - `workspaces/grpcjs`: `@leyyo/grpc-grpcjs`, the providers on `@grpc/grpc-js` (`x-be-component`).
 - `workspaces/connect`: `@leyyo/grpc-connect`, the providers on Connect-ES (`x-be-component`).
+- `workspaces/web`: `@leyyo/grpc-web`, gRPC-Web for browsers on the port of the HTTP server (`x-be-component`).
 
 ## Commands
 

@@ -24,7 +24,8 @@
   "workspaces": [
     "workspaces/base",
     "workspaces/grpcjs",
-    "workspaces/connect"
+    "workspaces/connect",
+    "workspaces/web"
   ],
   "engines": {
     "node": ">=26"

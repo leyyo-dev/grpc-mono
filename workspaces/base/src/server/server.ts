@@ -40,6 +40,7 @@ import {
   type GrpcAddress,
   type GrpcInbound,
   type GrpcOutcome,
+  type GrpcServiceRoute,
 } from './provider.ts';
 
 /** The running call, for handlers and middleware: `ctx.get(GRPC_CALL)`. */
@@ -272,6 +273,7 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
 export class GrpcServer {
   private _provider: GrpcServerProvider | undefined;
   private _served = new Map<string, Served>();
+  private _routes: GrpcServiceRoute[] = [];
   private _address: GrpcAddress | undefined;
   // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
   private _closing = new AbortController();
@@ -279,6 +281,14 @@ export class GrpcServer {
   /** The paths served, e.g. `/orders.v1.OrderService/GetOrder`. */
   get paths(): readonly string[] {
     return [...this._served.keys()];
+  }
+
+  /**
+   * The services of the controllers as routes, once mounted (not health and reflection): another
+   * transport serves them too (`@leyyo/grpc-web` over the HTTP server).
+   */
+  get routes(): readonly GrpcServiceRoute[] {
+    return this._routes;
   }
 
   /** Where the server listens, once it does. */
@@ -364,11 +374,13 @@ export class GrpcServer {
       }
     }
     for (const { service, methods } of services.values()) {
-      server.addService({
+      const route: GrpcServiceRoute = {
         service,
         methods,
         handle: (method, call) => this._handle(method, call),
-      });
+      };
+      this._routes.push(route);
+      server.addService(route);
     }
     this._closing = new AbortController();
     const health = grpcHealth.route({
@@ -421,6 +433,7 @@ export class GrpcServer {
     this._closing = new AbortController();
     this._provider = undefined;
     this._served = new Map();
+    this._routes = [];
     this._address = undefined;
   }
 
