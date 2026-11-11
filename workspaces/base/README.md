@@ -46,7 +46,8 @@ Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The desig
 ## Code first
 
 A service may also be written in TypeScript and its `.proto` generated from it, like the OpenAPI
-document of an HTTP contract. The contract lives in the service's `{name}-types` package:
+document of an HTTP contract. The contract lives in the service's `{name}-contracts` package
+(leyyo rule `mon.2.2.6`, with its `buf.yaml` of `mon.2.2.7`):
 
 ```ts
 @GrpcApi('orders.v1.OrderService', { numbers: orderServiceNumbers })
@@ -87,8 +88,9 @@ test('[1.1.1] the .proto of OrderApi is up to date', async () => {
 - The first time, before the numbers module exists, call `grpcContract.files(OrderApi)` and add
   the numbers to `@GrpcApi` once it is written; a contract served without numbers is the developer
   error `leyyo.grpc.contract.no-numbers`.
-- A client calls it with `grpcContract.viewOf(OrderApi).service`; its requests and answers are
-  messages for now.
+- A client of the contract sends and gets DTO data: `GrpcClient.create('orders').contract(OrderApi)
+.target('orders-service:50051').attach()`, then `orders.asContract(OrderApi).getOrder(dto)`, or
+  `orders.call('getOrder', dto)`. A stream method gives an `AsyncIterable`.
 
 ## TLS
 

@@ -9,10 +9,6 @@
 
 Phase 3, contracts (postponed 2026-11-06):
 
-- [15][mid] Finish code-first contracts (`@GrpcApi`, built 2026-11-11): a client that takes and
-  gives DTOs of the contract (`GrpcClient` of `grpcContract.viewOf(...).service` uses messages
-  today); `buf lint` and `buf breaking` of the generated `.proto` in the check of a
-  `{name}-contracts` package (leyyo rule `mon.2.2.7`).
 - [3][mid] Add input validation (postponed 2026-11-06): generated messages are not DTO classes,
   so the leyyo rules do not check them. Proposed: protovalidate (`buf.validate` options in the
   `.proto`, `@bufbuild/protovalidate`), run by the server before the handler; a request that

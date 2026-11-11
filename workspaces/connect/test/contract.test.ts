@@ -170,8 +170,20 @@ describe('[10.1] the .proto of a contract', () => {
       const file = join(dir, files.protoPath);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, files.proto);
-      writeFileSync(join(dir, 'buf.yaml'), 'version: v2\n');
+      // The buf.yaml of a {name}-contracts package (leyyo rule mon.2.2.7): DTOs are reused.
+      writeFileSync(
+        join(dir, 'buf.yaml'),
+        'version: v2\nlint:\n  use: [STANDARD]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
+      );
       execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
+      // buf lists what it found on stdout; nothing is found.
+      let found = '';
+      try {
+        execFileSync('npx', ['buf', 'lint', dir], { stdio: 'pipe' });
+      } catch (e) {
+        found = String((e as { stdout: Buffer }).stdout);
+      }
+      expect(found).toBe('');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -213,7 +225,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   const suite = index + 2;
 
   describe(`[10.${String(suite)}] a contract served by ${tech}`, () => {
-    it(`[10.${String(suite)}.1] the handler takes and gives DTOs; the client reads the messages`, async () => {
+    it(`[10.${String(suite)}.1] the handler takes and gives DTOs; a client of its service gets DTO data`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -224,25 +236,54 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         .target(`127.0.0.1:${String(address?.port)}`)
         .options({ timeoutMs: 5_000 })
         .attach();
-      const order = (await orders.call('getOrder', { orderId: 7n })) as unknown as Record<
+      // Plain data in, DTO data out: the client of a contract's service converts both ways.
+      const order = (await orders.call('getOrder', { orderId: 7 })) as unknown as Record<
         string,
         unknown
       >;
-      expect(order['id']).toBe(7n);
+      expect(order['id']).toBe(7);
       expect(order['title']).toBe('desk');
       expect(order['bigTotal']).toBe(9007199254740993n);
-      expect(order['state']).toBe(2);
-      expect(order['priority']).toBe(2);
-      expect((order['createdAt'] as { seconds: bigint }).seconds).toBe(
-        BigInt(Math.floor(CREATED.getTime() / 1000)),
-      );
-      expect(order['stock']).toEqual({ 'a-1': 7n });
+      expect(order['state']).toBe('paid');
+      expect(order['priority']).toBe('high');
+      expect(order['createdAt']).toEqual(CREATED);
+      expect(order['stock']).toEqual({ 'a-1': 7 });
       expect(order['note']).toBeUndefined();
       const lines: unknown[] = [];
-      for await (const line of orders.callServerStream('watchLines', { orderId: 3n })) {
-        lines.push((line as unknown as { quantity: bigint }).quantity);
+      for await (const line of orders.callServerStream('watchLines', { orderId: 3 })) {
+        lines.push((line as unknown as { quantity: number }).quantity);
       }
-      expect(lines).toEqual([1n, 2n]);
+      expect(lines).toEqual([1, 2]);
+    });
+
+    it(`[10.${String(suite)}.2] a client of the contract sends and gets DTO data`, async () => {
+      server();
+      client();
+      grpcServer.mount({ controllers: [OrderGrpc] });
+      const address = await grpcServer.listen();
+      const orders = GrpcClient.create('orders-dto')
+        .contract(OrderApi)
+        .target(`127.0.0.1:${String(address?.port)}`)
+        .options({ timeoutMs: 5_000 })
+        .attach()
+        .asContract(OrderApi);
+      const order = await orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 9 }));
+      expect(order).toMatchObject({
+        id: 9,
+        title: 'desk',
+        isPaid: true,
+        bigTotal: 9007199254740993n,
+        state: 'paid',
+        priority: 'high',
+        stock: { 'a-1': 7 },
+      });
+      expect(order.createdAt).toEqual(CREATED);
+      expect(order.lines).toEqual([{ sku: 'a-1', quantity: 2 }]);
+      const quantities: number[] = [];
+      for await (const line of orders.watchLines(Object.assign(new OrderIdDto(), { orderId: 4 }))) {
+        quantities.push(line.quantity);
+      }
+      expect(quantities).toEqual([1, 2]);
     });
   });
 }

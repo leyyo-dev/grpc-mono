@@ -64,6 +64,8 @@ export interface GrpcContract {
    * the builder.
    */
   viewOf(cls: AnyClass): GrpcContractView;
+  /** The view a service was built for, when it is the service of a code-first contract. */
+  findView(service: DescService): GrpcContractView | undefined;
 }
 
 type DescriptorInit = MessageInitShape<typeof DescriptorProtoSchema>;
@@ -322,6 +324,11 @@ function names(service: string): { readonly kebab: string; readonly camel: strin
 
 class GrpcContractImpl implements GrpcContract {
   private readonly _views = new WeakMap<AnyClass, ContractView>();
+  private readonly _byService = new WeakMap<DescService, ContractView>();
+
+  findView(service: DescService): GrpcContractView | undefined {
+    return this._byService.get(service);
+  }
 
   files(cls: AnyClass, numbers?: ProtoNumbers): GrpcProtoFiles {
     const model = protoBuilder.build(cls, numbers);
@@ -355,6 +362,7 @@ class GrpcContractImpl implements GrpcContract {
       }
       view = new ContractView(protoBuilder.build(cls));
       this._views.set(cls, view);
+      this._byService.set(view.service, view);
     }
     return view;
   }

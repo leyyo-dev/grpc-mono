@@ -1,3 +1,5 @@
+import { rpcsOf } from '../contract/grpc-api.ts';
+import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
 import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
 import {
   create,
@@ -9,6 +11,7 @@ import {
   type MessageShape,
 } from '@bufbuild/protobuf';
 import {
+  type AnyClass,
   attachGuard,
   type BaseError,
   callEndpointTool,
@@ -22,6 +25,7 @@ import {
   propagation,
   provider,
   reviveError,
+  serialize,
   setupError,
   testResets,
 } from '@leyyo/core';
@@ -181,6 +185,8 @@ export class GrpcClient<S extends DescService = DescService> {
   readonly remote: string | undefined;
   private readonly _config: GrpcClientConfig;
   private _channel: GrpcChannel | undefined;
+  /** The code-first contract of the service: requests and answers are DTO data. */
+  private readonly _view: GrpcContractView | undefined;
 
   /** The setup of a client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. */
   static create(name?: string): GrpcTargetSetup {
@@ -193,6 +199,59 @@ export class GrpcClient<S extends DescService = DescService> {
     this.target = target;
     this._config = config;
     this.remote = config.remote ?? this._remoteOf(target);
+    this._view = grpcContract.findView(service);
+  }
+
+  /**
+   * The client seen as the code-first contract it calls: `orders.asContract(OrderApi).getOrder(dto)`
+   * sends the DTO and gives back the answer's DTO data, a stream as an `AsyncIterable`.
+   * @throws {DeveloperError} `leyyo.grpc.client.other-contract` when the client calls another
+   * service.
+   */
+  asContract<C extends object>(contract: abstract new (...args: never[]) => C): C {
+    const view = grpcContract.viewOf(contract);
+    if (view !== this._view) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.other-contract',
+        `The client ${this.name} calls ${this.service.typeName}, not the contract ${contract.name}`,
+        {
+          client: this.name,
+          service: this.service.typeName,
+          contract: contract.name,
+          hint: 'asContract gives the methods of the contract the client was set up with (.contract(...)); another contract is another service.',
+          fix: `Set the client up with the contract: GrpcClient.create('${this.name}').contract(${contract.name}).target(...).attach().`,
+        },
+      );
+    }
+    const methods: Record<string, (input: never) => unknown> = {};
+    for (const rpc of rpcsOf(contract)) {
+      const name = rpc.member as MethodName<S>;
+      methods[rpc.member] = (input: never): unknown => {
+        switch (rpc.stream) {
+          case 'none':
+            return this.call(name, input);
+          case 'server':
+            return this.callServerStream(name, input);
+          case 'client':
+            return this.callClientStream(name, input);
+          case 'bidi':
+            return this.callBidiStream(name, input);
+        }
+      };
+    }
+    return methods as unknown as C;
+  }
+
+  /** The request message: made of the DTO data of a contract, or of its init shape. */
+  private _requestOf(method: DescMethod, input: unknown): Message {
+    return this._view === undefined
+      ? create(method.input, input as MessageInitShape<DescMessage>)
+      : this._view.fromPlain(method.input, serialize(input));
+  }
+
+  /** The answer: the DTO data of a contract, or the message itself. */
+  private _answerOf(message: Message): never {
+    return (this._view === undefined ? message : this._view.toPlain(message)) as never;
   }
 
   /**
@@ -214,11 +273,11 @@ export class GrpcClient<S extends DescService = DescService> {
     const call = this._prepare(name, 'unary', options);
     const reply = await call.channel.unary(
       call.method,
-      create(call.method.input, input),
+      this._requestOf(call.method, input),
       call.request,
     );
     if (reply.ok) {
-      return reply.message as OutputOf<S, K>;
+      return this._answerOf(reply.message);
     }
     throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
   }
@@ -238,7 +297,7 @@ export class GrpcClient<S extends DescService = DescService> {
     const call = this._prepare(name, 'server_streaming', options);
     const stream = call.channel.serverStream(
       call.method,
-      create(call.method.input, input),
+      this._requestOf(call.method, input),
       call.request,
     );
     return this._read(stream, call.path, call.request.timeoutMs);
@@ -262,7 +321,7 @@ export class GrpcClient<S extends DescService = DescService> {
       call.request,
     );
     if (reply.ok) {
-      return reply.message as OutputOf<S, K>;
+      return this._answerOf(reply.message);
     }
     throw this._errorOf(reply.failure, call.path, call.request.timeoutMs);
   }
@@ -384,7 +443,7 @@ export class GrpcClient<S extends DescService = DescService> {
     inputs: AsyncIterable<unknown>,
   ): AsyncIterable<Message> {
     for await (const input of inputs) {
-      yield create(method.input, input as MessageInitShape<DescMessage>);
+      yield this._requestOf(method, input);
     }
   }
 
@@ -394,7 +453,7 @@ export class GrpcClient<S extends DescService = DescService> {
    */
   private async *_read<T>(stream: GrpcStream, path: string, timeoutMs: number): AsyncIterable<T> {
     for await (const message of stream) {
-      yield message as T;
+      yield this._answerOf(message);
     }
     if (stream.failure !== undefined) {
       throw this._errorOf(stream.failure, path, timeoutMs);
@@ -569,6 +628,14 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       owner: '@leyyo/grpc',
     });
     pool.track(this);
+  }
+
+  /**
+   * The code-first contract it calls (a class with `@GrpcApi`): its service, and calls that send
+   * and give DTO data; `client.asContract(OrderApi)` gives its methods.
+   */
+  contract(contract: AnyClass): GrpcTargetSetup {
+    return this.service(grpcContract.viewOf(contract).service);
   }
 
   /** The service generated from the `.proto` (protobuf-es), e.g. `OrderService`. */
