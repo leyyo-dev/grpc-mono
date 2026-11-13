@@ -5,6 +5,8 @@ import {
   BaseError,
   builtin,
   CALL_REQUEST,
+  callLanguage,
+  errorTexts,
   type CallRequest,
   callEndpointTool,
   compileHandler,
@@ -331,16 +333,18 @@ class EachStream implements GrpcStream {
           await grpcValidation.check(this._method.input, message);
         }
         const input = view === undefined ? message : view.toPlain(message);
-        const result = await this._within(() =>
-          asl.fork('grpc', () =>
-            this._served.plan.invoke(input, (ctx) => {
+        // The language its middleware set lives in the fork; the failure names it.
+        const [result, locale] = await this._within(() =>
+          asl.fork('grpc', async () => {
+            const invoked = await this._served.plan.invoke(input, (ctx) => {
               ctx.setLocal(GRPC_CALL, this._call);
               ctx.setLocal(CALL_REQUEST, requestOf(this._call));
-            }),
-          ),
+            });
+            return [invoked, localeOf()] as const;
+          }),
         );
         if (!result.ok) {
-          this.failure = grpcStatus.failureOf(result.body, result.status);
+          this.failure = grpcStatus.failureOf(result.body, result.status, locale);
           return;
         }
         if (result.stream !== undefined) {
@@ -379,7 +383,15 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
       method: grpcCall.method,
     });
   }
-  return grpcStatus.failureOf(result.body, result.status);
+  return grpcStatus.failureOf(result.body, result.status, localeOf());
+}
+
+/**
+ * The language of the call's error texts, for the `google.rpc.LocalizedMessage` of a failure;
+ * `undefined` when the process has no error texts (the messages are the default ones then).
+ */
+function localeOf(): string | undefined {
+  return errorTexts.source === undefined ? undefined : callLanguage.value;
 }
 
 /**
@@ -700,7 +712,7 @@ export class GrpcServer {
       }
     });
     if (!result.ok) {
-      return { ok: false, failure: grpcStatus.failureOf(result.body, result.status) };
+      return { ok: false, failure: grpcStatus.failureOf(result.body, result.status, localeOf()) };
     }
     const isStreaming =
       method.methodKind === 'server_streaming' || method.methodKind === 'bidi_streaming';

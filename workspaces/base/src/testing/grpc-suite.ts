@@ -3,9 +3,13 @@ import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   asl,
   CALL_REQUEST,
+  callLanguage,
   ConflictError,
   defineAslRules,
+  defineEnricher,
   ErrorDef,
+  errorTexts,
+  MapErrorTextSource,
   type HandlerContext,
   NotImplementedError,
   provider,
@@ -66,6 +70,19 @@ export interface GrpcSuiteSetup {
 @ErrorDef({ message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
 
+/** Sets the language of a call from its metadata, as a language middleware does. */
+const languageDef = defineEnricher({
+  fqn: 'leyyo.grpc.suite.Language',
+  contexts: ['grpc'],
+  callback: (ctx: HandlerContext) => {
+    const language = ctx.find(CALL_REQUEST)?.headers['accept-language'];
+    if (language !== undefined) {
+      callLanguage.set(language);
+    }
+  },
+});
+const SuiteLanguage = languageDef.factory(() => languageDef.decorate());
+
 /** Waits `ms`, or less when the signal aborts. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -87,6 +104,7 @@ const waits: boolean[] = [];
 @GrpcController(SuiteService)
 class SuiteGrpc {
   @GrpcMethod('getOrder')
+  @SuiteLanguage()
   getOrder(input: GetOrderRequest, ctx: HandlerContext): MessageInitShape<typeof OrderSchema> {
     if (input.orderId === 13n) {
       throw new OrderLockedError({ orderId: 13, user: 'ada', lines: ['a', 'b'] });
@@ -377,6 +395,21 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       expect(reply.metadata['suite-request-ip']).toMatch(
         /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)?$/,
       );
+    });
+
+    it(`${id(1, 18)} an error answers in the language the middleware set for the call`, async () => {
+      errorTexts.use(
+        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
+      );
+      try {
+        const failed: unknown = await client
+          .call('getOrder', { orderId: 13n }, { metadata: { 'accept-language': 'tr' } })
+          .catch((e: unknown) => e);
+        expect(failed).toBeInstanceOf(OrderLockedError);
+        expect((failed as OrderLockedError).message).toBe('Sipariş 13 kilitli');
+      } finally {
+        errorTexts.$testReset();
+      }
     });
 
     it(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {

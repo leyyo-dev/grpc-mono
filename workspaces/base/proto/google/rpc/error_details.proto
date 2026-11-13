@@ -9,3 +9,10 @@ message ErrorInfo {
   string domain = 2;
   map<string, string> metadata = 3;
 }
+
+// Provides a localized error message that is safe to return to the user (as google.rpc defines
+// it): the locale of the message and the message in it.
+message LocalizedMessage {
+  string locale = 1;
+  string message = 2;
+}

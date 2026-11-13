@@ -1,7 +1,11 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { AnySchema } from '@bufbuild/protobuf/wkt';
 import type { ErrorParams, PublicError } from '@leyyo/core';
-import { ErrorInfoSchema, type ErrorInfo } from '../gen/google/rpc/error_details_pb.ts';
+import {
+  ErrorInfoSchema,
+  LocalizedMessageSchema,
+  type ErrorInfo,
+} from '../gen/google/rpc/error_details_pb.ts';
 import { StatusSchema } from '../gen/google/rpc/status_pb.ts';
 
 /** A detail of a failed call: a packed message, as `google.protobuf.Any` holds it. */
@@ -103,18 +107,42 @@ export class GrpcStatusTool {
   /**
    * The failure of an error answer: the status from the HTTP status, the error as a
    * `google.rpc.ErrorInfo` (its name in `reason`), one more `ErrorInfo` per item of a
-   * `MultipleError`.
+   * `MultipleError`. With `locale`, the language its message was written in (the error texts of
+   * the call), a `google.rpc.LocalizedMessage` follows, gRPC's `Content-Language`; never for a
+   * hidden server error, whose message is no text of the call.
    */
-  failureOf(error: PublicError, status: number): GrpcFailure {
+  failureOf(error: PublicError, status: number, locale?: string): GrpcFailure {
     const errors = [error, ...(error.items ?? [])];
+    const isLocalized = locale !== undefined && error.name !== 'InternalError';
     return {
       code: this.codeOf(status),
       message: error.message,
-      details: errors.map((e) => ({
-        type: ErrorInfoSchema.typeName,
-        value: toBinary(ErrorInfoSchema, this._infoOf(e)),
-      })),
+      details: [
+        ...errors.map((e) => ({
+          type: ErrorInfoSchema.typeName,
+          value: toBinary(ErrorInfoSchema, this._infoOf(e)),
+        })),
+        ...(isLocalized
+          ? [
+              {
+                type: LocalizedMessageSchema.typeName,
+                value: toBinary(
+                  LocalizedMessageSchema,
+                  create(LocalizedMessageSchema, { locale, message: error.message }),
+                ),
+              },
+            ]
+          : []),
+      ],
     };
+  }
+
+  /** The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one. */
+  localeOf(failure: GrpcFailure): string | undefined {
+    const detail = failure.details.find((d) => d.type === LocalizedMessageSchema.typeName);
+    return detail === undefined
+      ? undefined
+      : fromBinary(LocalizedMessageSchema, detail.value).locale;
   }
 
   /** The Leyyo error a failure carries, or `undefined` when it carries none (another server). */
