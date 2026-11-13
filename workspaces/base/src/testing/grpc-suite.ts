@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   asl,
+  CALL_REQUEST,
   ConflictError,
   defineAslRules,
   ErrorDef,
@@ -110,7 +111,13 @@ class SuiteGrpc {
       correlationId: asl.correlationId ?? '',
       method: call.path,
       // The propagated field the caller sent, read back from this call's context.
-      metadata: { ...call.metadata, 'suite-tenant': suiteTenant.tenantId ?? '' },
+      metadata: {
+        ...call.metadata,
+        'suite-tenant': suiteTenant.tenantId ?? '',
+        // What middleware reads as the caller's request: the metadata and the address.
+        'suite-request-user': ctx.get(CALL_REQUEST).headers['user'] ?? '',
+        'suite-request-ip': ctx.get(CALL_REQUEST).ip ?? '',
+      },
       hasDeadline: call.deadline !== undefined,
       callService: grpcCall.service ?? '',
       callMethod: grpcCall.method ?? '',
@@ -361,6 +368,15 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         'Trace',
         'unary',
       ]);
+    });
+
+    it(`${id(1, 17)} middleware reads the metadata and the address as CALL_REQUEST`, async () => {
+      const reply = await client.call('trace', {}, { metadata: { user: 'ada' } });
+      expect(reply.metadata['suite-request-user']).toBe('ada');
+      // A plain address without its port; Connect gives none (todo [12]).
+      expect(reply.metadata['suite-request-ip']).toMatch(
+        /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)?$/,
+      );
     });
 
     it(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {

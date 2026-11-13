@@ -39,7 +39,10 @@ for await (const changed of orders.callServerStream('watchOrders', { userId })) 
 
 `GrpcServerHost` mounts the controllers and listens when the application gets ready, and waits
 for the running calls when it drains. Errors travel by their name, as a `google.rpc.ErrorInfo`. Every call writes its call fields
-(`grpcCall`: service, method, type, status) into the context.
+(`grpcCall`: service, method, type, status) into the context. Its text metadata and the client's
+address (without the port; Connect gives none) are also `CALL_REQUEST` of `@leyyo/core`, so
+`@Authenticate` of `@leyyo/security` and the caller middleware read them as on HTTP
+(`authorization: Bearer ...` in the metadata).
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 

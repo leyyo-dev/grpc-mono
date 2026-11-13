@@ -4,6 +4,8 @@ import {
   asl,
   BaseError,
   builtin,
+  CALL_REQUEST,
+  type CallRequest,
   callEndpointTool,
   compileHandler,
   type CompileOptions,
@@ -64,6 +66,24 @@ export interface GrpcCall {
  * async local storage, which holds only the call fields (`grpcCall`).
  */
 export const GRPC_CALL = token<GrpcCall>('leyyo.grpc.Call');
+
+/**
+ * The call as `CALL_REQUEST` of `@leyyo/core`: its metadata are the headers, so `@Authenticate`
+ * and the caller middleware read them as on HTTP (`authorization: Bearer ...`).
+ */
+function requestOf(call: GrpcCall): CallRequest {
+  const ip = ipOf(call.peer);
+  return { headers: call.metadata, query: {}, ...(ip === undefined ? {} : { ip }) };
+}
+
+/**
+ * The address of a peer without its port: `127.0.0.1:5000`, `[::1]:5000`, `ipv4:10.0.0.1:5000`;
+ * `undefined` for a peer that is no address (a Unix socket).
+ */
+function ipOf(peer: string | undefined): string | undefined {
+  const found = /^(?:ipv[46]:)?(?:\[([^\]]+)\]|([^:[\]]+)):\d+$/.exec(peer ?? '');
+  return found?.[1] ?? found?.[2];
+}
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -315,6 +335,7 @@ class EachStream implements GrpcStream {
           asl.fork('grpc', () =>
             this._served.plan.invoke(input, (ctx) => {
               ctx.setLocal(GRPC_CALL, this._call);
+              ctx.setLocal(CALL_REQUEST, requestOf(this._call));
             }),
           ),
         );
@@ -673,6 +694,7 @@ export class GrpcServer {
     }
     const result = await served.plan.invoke(raw, (ctx) => {
       ctx.setLocal(GRPC_CALL, call);
+      ctx.setLocal(CALL_REQUEST, requestOf(call));
       if (invalid !== undefined) {
         throw invalid;
       }
