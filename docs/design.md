@@ -199,11 +199,15 @@ test file attaches both providers and the suite's client. Each library runs it w
 a Connect server with the grpc-js client), so the wire is proved between them. The suite's
 service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
 
+## Decided
+
+- The `.proto` files of a service live in its `{name}-contracts`, published with the package, with
+  `buf lint` and `buf breaking` in its `npm run check`; no schema registry of Leyyo (2026-11-11,
+  leyyo rules `mon.2.2.6`-`9`).
+- The input of proto-first services is checked against its protovalidate rules
+  (`MessageInvalidError`, `INVALID_ARGUMENT`).
+
 ## Open questions
 
-- Where the `.proto` files of a service live and how other languages get them: phase 3 of
-  `docs/todo.md`, with the proposal (`proto/` in its `{name}-types`, the Buf Schema Registry
-  later).
-- Validation of the input: phase 3 of `docs/todo.md`, with the proposal (protovalidate).
 - `BUILTIN_PROVIDER_AREAS` of `@leyyo/core` lists the areas Leyyo defines; `grpc-server` and
   `grpc-client` are in the rules (`prv.5.3`) but not in that list yet (leyyo/common-mono).
