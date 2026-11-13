@@ -387,11 +387,13 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
 }
 
 /**
- * The language of the call's error texts, for the `google.rpc.LocalizedMessage` of a failure;
- * `undefined` when the process has no error texts (the messages are the default ones then).
+ * The locale of the call's error texts, for the `google.rpc.LocalizedMessage` of a failure: the
+ * tag the language policy of leyyo/core accepted (`callLanguage.locale`: `pt` by default, `pt-BR`
+ * with `@leyyo/i18n-locale`); `undefined` when the process has no error texts (the messages are
+ * the default ones then).
  */
 function localeOf(): string | undefined {
-  return errorTexts.source === undefined ? undefined : callLanguage.value;
+  return errorTexts.source === undefined ? undefined : callLanguage.locale;
 }
 
 /**

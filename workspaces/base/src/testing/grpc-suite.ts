@@ -9,6 +9,7 @@ import {
   defineEnricher,
   ErrorDef,
   errorTexts,
+  languagePolicy,
   MapErrorTextSource,
   type HandlerContext,
   NotImplementedError,
@@ -44,6 +45,7 @@ import type { GrpcServerOptions, GrpcServerProvider } from '../server/provider.t
 import { grpcCall } from '../server/grpc-call.ctx.ts';
 import { grpcHealth, type HealthReporter } from '../server/health.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
+import { grpcStatus } from '../wire/status.ts';
 
 /** A propagated context field, as a service declares one. */
 const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
@@ -70,14 +72,18 @@ export interface GrpcSuiteSetup {
 @ErrorDef({ message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
 
-/** Sets the language of a call from its metadata, as a language middleware does. */
+/**
+ * Sets the language of a call from its metadata, as a language middleware does: the tag the
+ * language policy of leyyo/core negotiates.
+ */
 const languageDef = defineEnricher({
   fqn: 'leyyo.grpc.suite.Language',
   contexts: ['grpc'],
   callback: (ctx: HandlerContext) => {
-    const language = ctx.find(CALL_REQUEST)?.headers['accept-language'];
-    if (language !== undefined) {
-      callLanguage.set(language);
+    const header = ctx.find(CALL_REQUEST)?.headers['accept-language'];
+    const tag = header === undefined ? undefined : languagePolicy.negotiate(header);
+    if (tag !== undefined) {
+      callLanguage.set(tag);
     }
   },
 });
@@ -409,6 +415,38 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         expect((failed as OrderLockedError).message).toBe('Sipariş 13 kilitli');
       } finally {
         errorTexts.$testReset();
+      }
+    });
+
+    it(`${id(1, 19)} the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
+      errorTexts.use(
+        new MapErrorTextSource({ pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' } }),
+      );
+      const method = SuiteService.method.getOrder;
+      const localeOf = async (): Promise<string | undefined> => {
+        const reply = await provider
+          .get(GrpcClientProvider)
+          .open(target)
+          .unary(method, create(method.input, { orderId: 13n }), {
+            metadata: { 'accept-language': 'pt-br' },
+            timeoutMs: 5_000,
+          });
+        expect(reply.ok).toBe(false);
+        return reply.ok ? undefined : grpcStatus.localeOf(reply.failure);
+      };
+      try {
+        // The default policy of leyyo/core keeps the language only.
+        expect(await localeOf()).toBe('pt');
+        // A locale package's policy (@leyyo/i18n-locale) keeps the region.
+        languagePolicy.use({
+          accept: (tag) => new Intl.Locale(tag).toString(),
+          negotiate: (header) => new Intl.Locale(header).toString(),
+          languageOf: (tag) => new Intl.Locale(tag).language,
+        });
+        expect(await localeOf()).toBe('pt-BR');
+      } finally {
+        errorTexts.$testReset();
+        languagePolicy.$testReset();
       }
     });
 
