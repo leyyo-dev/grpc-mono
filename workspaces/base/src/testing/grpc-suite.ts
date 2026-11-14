@@ -1,5 +1,3 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   asl,
   CALL_REQUEST,
@@ -16,6 +14,8 @@ import {
   provider,
   ServiceUnavailableError,
 } from '@leyyo/core';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   OrderSchema,
   OrderStatus,
@@ -46,6 +46,7 @@ import { grpcCall } from '../server/grpc-call.ctx.ts';
 import { grpcHealth, type HealthReporter } from '../server/health.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
 import { grpcStatus } from '../wire/status.ts';
+import { grpcTimer } from '../wire/grpc-timer.ts';
 
 /** A propagated context field, as a service declares one. */
 const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
@@ -88,21 +89,6 @@ const languageDef = defineEnricher({
   },
 });
 const SuiteLanguage = languageDef.factory(() => languageDef.decorate());
-
-/** Waits `ms`, or less when the signal aborts. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
-  });
-}
 
 /** Whether each `wait` call, or endless `watch`, saw its signal aborted, in the order they ended. */
 const waits: boolean[] = [];
@@ -155,7 +141,7 @@ class SuiteGrpc {
     ctx: HandlerContext,
   ): Promise<MessageInitShape<typeof WaitReplySchema>> {
     const { signal } = ctx.get(GRPC_CALL);
-    await sleep(input.ms, signal);
+    await grpcTimer.sleep(input.ms, signal);
     waits.push(signal.aborted);
     return { wasAborted: signal.aborted };
   }
@@ -173,7 +159,7 @@ class SuiteGrpc {
         }
         yield { id: input.orderId, user: `${grpcCall.type ?? ''}:${String(index)}` };
         if (input.count === 0) {
-          await sleep(20, signal);
+          await grpcTimer.sleep(20, signal);
         }
       }
     } finally {
@@ -457,6 +443,22 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       });
       expect(reply.metadata['baggage']).toBe('leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
       expect(reply.metadata['suite-tenant']).toBe('t-8');
+    });
+
+    it(`${id(1, 20)} a client or bidi stream whose source throws fails with that error, as it is`, async () => {
+      const thrown = new OrderLockedError({ orderId: 21, user: 'ada', lines: [] });
+      async function* broken(): AsyncIterable<MessageInitShape<typeof LineSchema>> {
+        yield* lines();
+        throw thrown;
+      }
+      await expect(client.callClientStream('sum', broken())).rejects.toBe(thrown);
+      const echoed: unknown[] = [];
+      const failed = await (async () => {
+        for await (const line of client.callBidiStream('echo', broken())) {
+          echoed.push(line);
+        }
+      })().catch((e: unknown) => e);
+      expect(failed).toBe(thrown);
     });
   });
   describe(`${id(2)} the health protocol, grpc.health.v1`, () => {

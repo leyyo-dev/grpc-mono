@@ -102,6 +102,7 @@ export {
 } from './contract/grpc-api.ts';
 export {
   grpcContract,
+  TimestampInvalidError,
   type GrpcContract,
   type GrpcContractView,
   type GrpcProtoFiles,

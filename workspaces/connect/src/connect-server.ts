@@ -1,3 +1,4 @@
+import { logger, type ProviderFactory } from '@leyyo/core';
 import {
   createSecureServer,
   createServer,
@@ -6,7 +7,6 @@ import {
   type ServerHttp2Session,
 } from 'node:http2';
 import type { AddressInfo } from 'node:net';
-import { logger, type ProviderFactory } from '@leyyo/core';
 import {
   GrpcServerProvider,
   GrpcServerSetup,

@@ -1,6 +1,6 @@
+import type { ErrorParams, PublicError } from '@leyyo/core';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { AnySchema } from '@bufbuild/protobuf/wkt';
-import type { ErrorParams, PublicError } from '@leyyo/core';
 import {
   ErrorInfoSchema,
   LocalizedMessageSchema,
@@ -137,16 +137,37 @@ export class GrpcStatusTool {
     };
   }
 
-  /** The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one. */
+  /**
+   * The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one, or for one
+   * whose bytes are not a `LocalizedMessage`.
+   */
   localeOf(failure: GrpcFailure): string | undefined {
     const detail = failure.details.find((d) => d.type === LocalizedMessageSchema.typeName);
-    return detail === undefined
-      ? undefined
-      : fromBinary(LocalizedMessageSchema, detail.value).locale;
+    if (detail === undefined) {
+      return undefined;
+    }
+    try {
+      return fromBinary(LocalizedMessageSchema, detail.value).locale;
+    } catch {
+      return undefined;
+    }
   }
 
-  /** The Leyyo error a failure carries, or `undefined` when it carries none (another server). */
+  /**
+   * The Leyyo error a failure carries, or `undefined` when it carries none (another server) or
+   * its `ErrorInfo` cannot be read (bytes or params that are broken): the failure then stands for
+   * itself, by its status.
+   */
   errorOf(failure: GrpcFailure): PublicError | undefined {
+    try {
+      return this._errorOf(failure);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The Leyyo error a failure carries. */
+  private _errorOf(failure: GrpcFailure): PublicError | undefined {
     const infos = failure.details
       .filter((d) => d.type === ErrorInfoSchema.typeName)
       .map((d) => fromBinary(ErrorInfoSchema, d.value))
@@ -184,12 +205,21 @@ export class GrpcStatusTool {
     );
   }
 
-  /** The failure of a status code, its message and `grpc-status-details-bin`, when given. */
+  /**
+   * The failure of a status code, its message and `grpc-status-details-bin`, when given. Never
+   * throws: bytes that are not a `google.rpc.Status` (a broken or hostile server) give a failure
+   * without details, as if none were sent; the status and the message still say what failed.
+   */
   fromStatusBin(code: number, message: string, bin: Uint8Array | undefined): GrpcFailure {
     if (bin === undefined) {
       return { code, message, details: [] };
     }
-    const status = fromBinary(StatusSchema, bin);
+    let status;
+    try {
+      status = fromBinary(StatusSchema, bin);
+    } catch {
+      return { code, message, details: [] };
+    }
     return {
       code,
       message,

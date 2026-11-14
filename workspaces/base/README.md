@@ -43,6 +43,12 @@ for the running calls when it drains. Errors travel by their name, as a `google.
 address (without the port; Connect gives none) are also `CALL_REQUEST` of `@leyyo/core`, so
 `@Authenticate` of `@leyyo/security` and the caller middleware read them as on HTTP
 (`authorization: Bearer ...` in the metadata).
+A call a handler makes to another service is never given a later deadline than the handler's own
+call, and it is cancelled with it. A failed call throws the error the service answered when its
+class is known here and fits the gRPC status, else the error of the status; a client or bidi
+stream whose `inputs` throw fails with that error as it is. `close()` of `grpcServer` forgets the
+handlers, so a later `mount` starts anew. A code-first `date` that is no valid date is
+`TimestampInvalidError` (400, `INVALID_ARGUMENT`).
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 

@@ -8,11 +8,14 @@ import {
   setupError,
   testResets,
 } from '@leyyo/core';
-import { grpcServer } from '@leyyo/grpc';
+import { GrpcServerProvider, grpcServer } from '@leyyo/grpc';
 import { connectServices } from '@leyyo/grpc-connect';
 import { HttpServerProvider, httpServer, type HttpReply, type HttpRequest } from '@leyyo/server';
-import { createConnectRouter } from '@connectrpc/connect';
-import type { UniversalHandler } from '@connectrpc/connect/protocol';
+import { createConnectRouter, createContextValues } from '@connectrpc/connect';
+import type { UniversalHandler, UniversalServerResponse } from '@connectrpc/connect/protocol';
+
+/** The largest message read or written without a gRPC server provider: 4 MiB, gRPC's default. */
+const DEFAULT_MAX_BYTES = 4_194_304;
 
 /**
  * `GRPC_WEB_PATH`: the path below the context path that the gRPC-Web calls go to (`grpc-web`),
@@ -82,20 +85,31 @@ class GrpcWebImpl implements GrpcWeb {
       return { status: 404, headers: {}, body: undefined };
     }
     const bytes = request.body instanceof Uint8Array ? request.body : new Uint8Array();
-    const response = await handler({
-      httpVersion: '1.1',
-      url: `http://localhost${request.path}`,
-      method: 'POST',
-      header: new Headers(request.headers),
-      body: (async function* (): AsyncIterable<Uint8Array> {
-        await Promise.resolve();
-        yield bytes;
-      })(),
-      signal: new AbortController().signal,
-    });
+    // The HTTP request of @leyyo/server has no signal of the client going away; the handler's
+    // signal aborts on the deadline (grpc-timeout, Connect's own) and once the answer is read.
+    const done = new AbortController();
     const chunks: Uint8Array[] = [];
-    for await (const chunk of response.body ?? []) {
-      chunks.push(chunk);
+    let response: UniversalServerResponse;
+    try {
+      response = await handler({
+        httpVersion: '1.1',
+        url: `http://localhost${request.path}`,
+        method: 'POST',
+        header: new Headers(request.headers),
+        body: (async function* (): AsyncIterable<Uint8Array> {
+          await Promise.resolve();
+          yield bytes;
+        })(),
+        signal: done.signal,
+        contextValues: createContextValues().set(connectServices.peerKey, request.ip),
+      });
+      // The reply of @leyyo/server streams text only, so the frames of a server stream are read
+      // to the end and sent as one body; writeMaxBytes bounds each message.
+      for await (const chunk of response.body ?? []) {
+        chunks.push(chunk);
+      }
+    } finally {
+      done.abort();
     }
     const headers: Record<string, string> = {};
     response.header?.forEach((value, key) => {
@@ -124,7 +138,15 @@ class GrpcWebImpl implements GrpcWeb {
   private _handlersOf(): Map<string, UniversalHandler> {
     const routes = grpcServer.routes;
     if (this._handlers === undefined || this._routeCount !== routes.length) {
-      const router = createConnectRouter({ grpc: false, connect: false, grpcWeb: true });
+      // The message limits of the gRPC server (4 MiB each by default) hold for gRPC-Web too.
+      const server = provider.find(GrpcServerProvider);
+      const router = createConnectRouter({
+        grpc: false,
+        connect: false,
+        grpcWeb: true,
+        readMaxBytes: server?.maxReceiveMessageBytes ?? DEFAULT_MAX_BYTES,
+        writeMaxBytes: server?.maxSendMessageBytes ?? DEFAULT_MAX_BYTES,
+      });
       for (const route of routes) {
         router.service(route.service, connectServices.implement(route));
       }

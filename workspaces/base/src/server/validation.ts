@@ -1,7 +1,7 @@
+import { BadRequestError, ErrorDef, setupError } from '@leyyo/core';
 import type { DescMessage, Message } from '@bufbuild/protobuf';
 import { pathToString } from '@bufbuild/protobuf/reflect';
 import type { Validator } from '@bufbuild/protovalidate';
-import { BadRequestError, ErrorDef, setupError } from '@leyyo/core';
 
 /**
  * A request broke the protovalidate rules of its message (`buf.validate` in the `.proto`); the

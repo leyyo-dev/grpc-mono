@@ -1,3 +1,4 @@
+import type { ProviderFactory } from '@leyyo/core';
 import {
   create,
   type DescMethod,
@@ -5,7 +6,6 @@ import {
   type DescMethodUnary,
   type Message,
 } from '@bufbuild/protobuf';
-import type { ProviderFactory } from '@leyyo/core';
 import {
   GrpcClientProvider,
   GrpcClientSetup,
@@ -164,7 +164,10 @@ class ConnectChannel implements GrpcChannel {
     this._sessions.abort();
   }
 
-  /** Opens a streaming call of any kind and gives its answers. */
+  /**
+   * Opens a streaming call of any kind and gives its answers. A failing source ends the call;
+   * `GrpcClient` fails with the source's own error (it keeps it), as on every provider.
+   */
   private async _stream(
     method: DescMethod,
     signal: AbortSignal | undefined,

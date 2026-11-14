@@ -1,6 +1,13 @@
 import { create, type DescMethod, type DescService, type Message } from '@bufbuild/protobuf';
 import type { GrpcFailure, GrpcInbound, GrpcServiceRoute } from '@leyyo/grpc';
-import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
+import {
+  Code,
+  ConnectError,
+  createContextKey,
+  type ContextKey,
+  type HandlerContext,
+  type ServiceImpl,
+} from '@connectrpc/connect';
 
 /** A Connect handler of one method: a request or the requests in, an answer or the answers out. */
 type MethodHandler = (
@@ -24,11 +31,23 @@ function textOf(headers: Headers): Record<string, string> {
  * and for the gRPC-Web routes of `@leyyo/grpc-web` alike.
  */
 export interface ConnectServices {
+  /**
+   * The key of the caller's address in the context values of a request (`contextValues` of a
+   * universal request); the handler gets it as `peer` of the call, so `CALL_REQUEST.ip` has it.
+   */
+  readonly peerKey: ContextKey<string | undefined>;
   /** The implementation of a route's service: each method runs the route's handler. */
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>>;
 }
 
+/** The key of the caller's address in the context values of a request. */
+const PEER_KEY = createContextKey<string | undefined>(undefined, {
+  description: 'leyyo.grpc.peer',
+});
+
 class ConnectServicesImpl implements ConnectServices {
+  readonly peerKey = PEER_KEY;
+
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>> {
     const implementation: Record<string, MethodHandler> = {};
     for (const method of route.methods) {
@@ -109,10 +128,12 @@ function inboundOf(
   context: HandlerContext,
 ): GrpcInbound {
   const timeoutMs = context.timeoutMs();
+  const peer = context.values.get(PEER_KEY);
   return {
     ...input,
     metadata: textOf(context.requestHeader),
     signal: context.signal,
+    ...(peer === undefined ? {} : { peer }),
     ...(timeoutMs === undefined ? {} : { deadline: new Date(Date.now() + timeoutMs) }),
   };
 }

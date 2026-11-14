@@ -1,6 +1,6 @@
+import type { ProviderFactory } from '@leyyo/core';
 import { once } from 'node:events';
 import { fromBinary, toBinary, type DescMethod, type Message } from '@bufbuild/protobuf';
-import type { ProviderFactory } from '@leyyo/core';
 import {
   GrpcClientProvider,
   GrpcClientSetup,
@@ -58,7 +58,10 @@ function failureOf(error: Partial<ServiceError> | null | undefined): GrpcFailure
   );
 }
 
-/** Sends the messages as they come, waiting when the server is slow; a failing source cancels. */
+/**
+ * Sends the messages as they come, waiting when the server is slow; a failing source cancels the
+ * call, and `GrpcClient` fails with the source's own error (it keeps it), as on every provider.
+ */
 async function pump(call: Outgoing, messages: AsyncIterable<Message>): Promise<void> {
   try {
     for await (const message of messages) {
@@ -247,15 +250,29 @@ function replyTo(
   };
 }
 
-/** Cancels the call when the caller's signal aborts. */
-function cancelOn(request: GrpcCallRequest, call: { cancel(): void }): void {
-  request.signal?.addEventListener(
-    'abort',
-    () => {
-      call.cancel();
-    },
-    { once: true },
-  );
+/**
+ * Cancels the call when the caller's signal aborts, at once when it already has; the listener is
+ * removed when the call ends (its `status`), so a long-lived signal keeps no ended call.
+ */
+function cancelOn(
+  request: GrpcCallRequest,
+  call: { cancel(): void; once(event: 'status', listener: () => void): unknown },
+): void {
+  const { signal } = request;
+  if (signal === undefined) {
+    return;
+  }
+  if (signal.aborted) {
+    call.cancel();
+    return;
+  }
+  const onAbort = (): void => {
+    call.cancel();
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  call.once('status', () => {
+    signal.removeEventListener('abort', onAbort);
+  });
 }
 
 /**

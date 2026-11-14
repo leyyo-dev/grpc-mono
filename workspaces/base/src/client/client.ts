@@ -1,17 +1,6 @@
-import { rpcsOf } from '../contract/grpc-api.ts';
-import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
-import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
-import {
-  create,
-  type DescMessage,
-  type DescMethod,
-  type DescService,
-  type Message,
-  type MessageInitShape,
-  type MessageShape,
-} from '@bufbuild/protobuf';
 import {
   type AnyClass,
+  asl,
   attachGuard,
   type BaseError,
   callEndpointTool,
@@ -30,6 +19,19 @@ import {
   setupError,
   testResets,
 } from '@leyyo/core';
+import { rpcsOf } from '../contract/grpc-api.ts';
+import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
+import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
+import {
+  create,
+  type DescMessage,
+  type DescMethod,
+  type DescService,
+  type Message,
+  type MessageInitShape,
+  type MessageShape,
+} from '@bufbuild/protobuf';
+import { GRPC_INBOUND } from '../wire/inbound.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import {
@@ -82,10 +84,17 @@ export interface GrpcClientConfig {
 export interface GrpcCallOptions {
   /** Text metadata of this call; keys in lower case. */
   readonly metadata?: Readonly<Record<string, string>>;
+  /**
+   * The deadline of this call; the client's, else the provider's. Made in a handler of a gRPC
+   * call, it is never later than that call's deadline.
+   */
   readonly timeoutMs?: number;
   /** The thresholds of this call; the client's, else the provider's. */
   readonly durationThreshold?: DurationThreshold;
-  /** Cancels the call; it then fails with `GrpcClientCanceledError`. */
+  /**
+   * Cancels the call; it then fails with `GrpcClientCanceledError`. Made in a handler of a gRPC
+   * call, the call is cancelled with that call too.
+   */
   readonly signal?: AbortSignal;
 }
 
@@ -111,6 +120,12 @@ interface Prepared {
   /** When the call started, `performance.now()`. */
   readonly startedAt: number;
   readonly threshold: DurationThreshold | undefined;
+}
+
+/** What the requests of a client-streaming or bidi call threw, so the call fails with it. */
+interface Source {
+  isFailed: boolean;
+  error: unknown;
 }
 
 /** How a call took: its duration and how it grades against its thresholds. */
@@ -326,6 +341,7 @@ export class GrpcClient<S extends DescService = DescService> {
    * Calls a client-streaming method: sends the requests as `inputs` gives them (messages or their
    * init shapes), then gives back the answer.
    * @throws {BaseError} the errors of `call`.
+   * @throws {unknown} what `inputs` threw, as it is: the call is cancelled then.
    * @throws {DeveloperError} the errors of `call`.
    */
   async callClientStream<K extends MethodName<S>>(
@@ -334,12 +350,16 @@ export class GrpcClient<S extends DescService = DescService> {
     options: GrpcCallOptions = {},
   ): Promise<OutputOf<S, K>> {
     const call = this._prepare(name, 'client_streaming', options);
+    const source: Source = { isFailed: false, error: undefined };
     const reply = await call.channel.clientStream(
       call.method,
-      this._write(call.method, inputs),
+      this._write(call.method, inputs, source),
       call.request,
     );
-    const duration = this._durationOf(call, !reply.ok);
+    const duration = this._durationOf(call, !reply.ok || source.isFailed);
+    if (source.isFailed) {
+      throw source.error;
+    }
     if (reply.ok) {
       return this._answerOf(reply.message);
     }
@@ -350,6 +370,7 @@ export class GrpcClient<S extends DescService = DescService> {
    * Calls a bidi method: sends the requests as `inputs` gives them and gives the answers as they
    * come, at the same time.
    * @throws {BaseError} while iterating: the errors of `call`, after the messages that came.
+   * @throws {unknown} while iterating: what `inputs` threw, as it is; the call is cancelled then.
    * @throws {DeveloperError} the errors of `call`, when called.
    */
   callBidiStream<K extends MethodName<S>>(
@@ -358,12 +379,13 @@ export class GrpcClient<S extends DescService = DescService> {
     options: GrpcCallOptions = {},
   ): AsyncIterable<OutputOf<S, K>> {
     const call = this._prepare(name, 'bidi_streaming', options);
+    const source: Source = { isFailed: false, error: undefined };
     const stream = call.channel.bidiStream(
       call.method,
-      this._write(call.method, inputs),
+      this._write(call.method, inputs, source),
       call.request,
     );
-    return this._read(stream, call);
+    return this._read(stream, call, source);
   }
 
   /**
@@ -428,6 +450,16 @@ export class GrpcClient<S extends DescService = DescService> {
         },
       );
     }
+    // Inside a handler of a gRPC call: never past its deadline, and cancelled with it.
+    const inbound = asl.find(GRPC_INBOUND);
+    const remainingMs =
+      inbound?.deadline === undefined
+        ? undefined
+        : Math.max(1, Math.ceil(inbound.deadline.getTime() - Date.now()));
+    const signals = [options.signal, inbound?.signal].filter(
+      (s): s is AbortSignal => s !== undefined,
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     const metadata: Record<string, string> = { ...this._config.metadata, ...options.metadata };
     if (this._config.shouldSendCorrelationId !== false) {
       const headers: Record<string, string> = {};
@@ -449,8 +481,8 @@ export class GrpcClient<S extends DescService = DescService> {
       path: `/${this.service.typeName}/${method.name}`,
       request: {
         metadata,
-        timeoutMs,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        timeoutMs: remainingMs === undefined ? timeoutMs : Math.min(timeoutMs, remainingMs),
+        ...(signal === undefined ? {} : { signal }),
       },
       startedAt: performance.now(),
       threshold:
@@ -480,15 +512,24 @@ export class GrpcClient<S extends DescService = DescService> {
   }
 
   /**
-   * The requests as messages of the method's input.
+   * The requests as messages of the method's input. What the inputs (or a request made of them)
+   * throw is kept in `source`, so the call fails with it as it is, whatever the provider makes of
+   * the broken stream.
    * @yields {Message} each request, as it comes.
    */
   private async *_write(
     method: DescMethod,
     inputs: AsyncIterable<unknown>,
+    source: Source,
   ): AsyncIterable<Message> {
-    for await (const input of inputs) {
-      yield this._requestOf(method, input);
+    try {
+      for await (const input of inputs) {
+        yield this._requestOf(method, input);
+      }
+    } catch (e) {
+      source.isFailed = true;
+      source.error = e;
+      throw e;
     }
   }
 
@@ -496,34 +537,52 @@ export class GrpcClient<S extends DescService = DescService> {
    * The messages of a stream, then the error it ended with.
    * @yields {T} each answer, as it comes.
    */
-  private async *_read<T>(stream: GrpcStream, call: Prepared): AsyncIterable<T> {
+  private async *_read<T>(stream: GrpcStream, call: Prepared, source?: Source): AsyncIterable<T> {
     for await (const message of stream) {
       yield this._answerOf(message);
     }
     // A stream's duration is the whole stream, measured when it ends.
-    const duration = this._durationOf(call, stream.failure !== undefined);
+    const duration = this._durationOf(
+      call,
+      stream.failure !== undefined || source?.isFailed === true,
+    );
+    if (source?.isFailed === true) {
+      throw source.error;
+    }
     if (stream.failure !== undefined) {
       throw this._errorOf(stream.failure, call, duration);
     }
   }
 
+  /**
+   * The error of a failed call: the error the service answered when its class is known here and
+   * fits the gRPC status (a `ServiceUnavailableError` of `UNAVAILABLE`), with the duration; else
+   * the client's error of the status (a cancel, the deadline, an unreachable server) or the HTTP
+   * error class of the status. An error the server named is never taken for an unreachable
+   * server: the server answered.
+   */
   private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
     const known = grpcStatus.errorOf(failure);
-    if (known !== undefined) {
-      return reviveError(known);
+    const StatusClass = httpErrorRegistry.find(grpcStatus.statusOf(failure.code));
+    if (known !== undefined && StatusClass !== undefined) {
+      const revived = reviveError(known);
+      if (revived instanceof StatusClass) {
+        revived.params = { ...revived.params, ...duration };
+        return revived;
+      }
     }
     const { timeoutMs } = call.request;
     const params = { path: call.path, target: this.target, ...duration };
-    switch (failure.code) {
-      case 1:
-        return new GrpcClientCanceledError(params);
-      case 4:
-        return new GrpcClientTimeoutError({ ...params, timeoutMs });
-      case 14:
-        return new GrpcClientNetworkError({ ...params, reason: failure.message });
+    if (failure.code === 1) {
+      return new GrpcClientCanceledError(params);
     }
-    const ErrorClass =
-      httpErrorRegistry.find(grpcStatus.statusOf(failure.code)) ?? InternalServerError;
+    if (failure.code === 4) {
+      return new GrpcClientTimeoutError({ ...params, timeoutMs });
+    }
+    if (failure.code === 14 && known === undefined) {
+      return new GrpcClientNetworkError({ ...params, reason: failure.message });
+    }
+    const ErrorClass = StatusClass ?? InternalServerError;
     return new ErrorClass(failure.message, params);
   }
 }

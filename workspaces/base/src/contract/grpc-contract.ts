@@ -1,3 +1,4 @@
+import { type AnyClass, BadRequestError, ErrorDef, setupError } from '@leyyo/core';
 import {
   create,
   createFileRegistry,
@@ -15,7 +16,6 @@ import {
   file_google_protobuf_timestamp,
   type Timestamp,
 } from '@bufbuild/protobuf/wkt';
-import { type AnyClass, setupError } from '@leyyo/core';
 import { grpcApiOf } from './grpc-api.ts';
 import {
   EMPTY,
@@ -30,6 +30,16 @@ import {
 import type { ProtoNumbers } from './proto-numbers.ts';
 import { protoPrinter } from './proto-printer.ts';
 import { serviceModel } from './service-model.ts';
+
+/**
+ * A date field of a code-first contract holds no valid date (`new Date('x')`, a text that is no
+ * date), so it has no `google.protobuf.Timestamp`. Its params name the field, never the value.
+ */
+@ErrorDef({
+  message: 'The field {{field}} of {{message}} is not a valid date',
+  fqn: 'leyyo.grpc.TimestampInvalidError',
+})
+export class TimestampInvalidError extends BadRequestError {}
 
 /** The files of a code-first contract, written by the test of its package. */
 export interface GrpcProtoFiles {
@@ -199,20 +209,22 @@ class ContractView implements GrpcContractView {
       }
       if (field.oneof !== undefined) {
         // The first member of a oneof that is set is the one sent.
-        init[field.oneof] ??= { case: field.local, value: this._fromValue(field, value) };
+        init[field.oneof] ??= { case: field.local, value: this._fromValue(field, value, typeName) };
         continue;
       }
       init[field.local] =
         field.label === 'repeated'
-          ? (Array.isArray(value) ? value : []).map((i: unknown) => this._fromValue(field, i))
+          ? (Array.isArray(value) ? value : []).map((i: unknown) =>
+              this._fromValue(field, i, typeName),
+            )
           : field.label === 'map'
             ? Object.fromEntries(
                 Object.entries(isPlain(value) ? value : {}).map(([k, i]) => [
                   k,
-                  this._fromValue(field, i),
+                  this._fromValue(field, i, typeName),
                 ]),
               )
-            : this._fromValue(field, value);
+            : this._fromValue(field, value, typeName);
     }
     return init;
   }
@@ -238,15 +250,24 @@ class ContractView implements GrpcContractView {
     return value;
   }
 
-  /** A value of the plain answer (after `serialize`) as the message holds it. */
-  private _fromValue(field: ProtoFieldModel, value: unknown): unknown {
+  /**
+   * A value of the plain answer (after `serialize`) as the message holds it; `owner` is the full
+   * name of the message of the field.
+   * @throws {TimestampInvalidError} for a date field without a valid date.
+   */
+  private _fromValue(field: ProtoFieldModel, value: unknown, owner: string): unknown {
     switch (field.value) {
       case 'integer':
       case 'bigint':
         return BigInt(value as string | number);
       case 'date': {
         const ms = new Date(value as string | number).getTime();
-        return { seconds: BigInt(Math.floor(ms / 1000)), nanos: (ms % 1000) * 1_000_000 };
+        if (!Number.isFinite(ms)) {
+          throw new TimestampInvalidError({ field: field.local, message: owner });
+        }
+        // Floored seconds keep the nanos at 0 to 999,999,999, before 1970 too, as Timestamp wants.
+        const seconds = Math.floor(ms / 1000);
+        return { seconds: BigInt(seconds), nanos: (ms - seconds * 1000) * 1_000_000 };
       }
       case 'plain':
         break;

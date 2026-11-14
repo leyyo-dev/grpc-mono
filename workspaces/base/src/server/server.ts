@@ -1,4 +1,3 @@
-import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import {
   type AnyClass,
   asl,
@@ -29,8 +28,11 @@ import {
   token,
   testResets,
 } from '@leyyo/core';
+import { isIP } from 'node:net';
+import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import { grpcMetrics } from '../metrics.ts';
 import { messageTool } from '../wire/message.ts';
+import { GRPC_INBOUND } from '../wire/inbound.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
@@ -79,10 +81,14 @@ function requestOf(call: GrpcCall): CallRequest {
 }
 
 /**
- * The address of a peer without its port: `127.0.0.1:5000`, `[::1]:5000`, `ipv4:10.0.0.1:5000`;
- * `undefined` for a peer that is no address (a Unix socket).
+ * The address of a peer without its port: `127.0.0.1:5000`, `[::1]:5000`, `ipv4:10.0.0.1:5000`,
+ * or an address alone (`10.0.0.1`, `::1`, as gRPC-Web gives it); `undefined` for a peer that is no
+ * address (a Unix socket).
  */
 function ipOf(peer: string | undefined): string | undefined {
+  if (peer !== undefined && isIP(peer) !== 0) {
+    return peer;
+  }
   const found = /^(?:ipv[46]:)?(?:\[([^\]]+)\]|([^:[\]]+)):\d+$/.exec(peer ?? '');
   return found?.[1] ?? found?.[2];
 }
@@ -568,12 +574,20 @@ export class GrpcServer {
     return this._address;
   }
 
-  /** Stops taking calls and waits for the running ones. */
+  /**
+   * Stops taking calls and waits for the running ones, then forgets the handlers and the routes,
+   * so a `mount` after it starts anew (no `leyyo.grpc.duplicate-method`, no route of the last run
+   * left to `@leyyo/grpc-web`).
+   */
   async close(): Promise<void> {
     this._closing.abort();
     await this._provider?.close();
     this._provider = undefined;
     this._address = undefined;
+    // A server mounted again after a close starts from its controllers, never from the handlers
+    // of the last run.
+    this._served = new Map();
+    this._routes = [];
   }
 
   /** Forgets the handlers. Only for tests. */
@@ -635,6 +649,11 @@ export class GrpcServer {
       async (): Promise<GrpcOutcome> => {
         // The fields the caller propagated (W3C baggage), through their rules.
         propagation.fromHeaders(inbound.metadata);
+        // The calls the handler makes end with this one (GrpcClient reads them).
+        asl.set(GRPC_INBOUND, {
+          signal: inbound.signal,
+          ...(inbound.deadline === undefined ? {} : { deadline: inbound.deadline }),
+        });
         grpcCall.setAll({
           service: method.parent.typeName,
           method: method.name,

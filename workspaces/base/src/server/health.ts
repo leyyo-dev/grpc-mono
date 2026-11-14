@@ -1,3 +1,4 @@
+import { testResets } from '@leyyo/core';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   Health,
@@ -7,7 +8,7 @@ import {
 } from '../gen/grpc/health/v1/health_pb.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 import type { GrpcInbound, GrpcOutcome, GrpcServiceRoute } from './provider.ts';
-import { testResets } from '@leyyo/core';
+import { grpcTimer } from '../wire/grpc-timer.ts';
 
 /** The part of `health` of `@leyyo/app-infra` the gRPC health service reads. */
 export interface HealthReporter {
@@ -48,19 +49,6 @@ export interface GrpcHealth {
 /** How long `Watch` waits between two looks at the status by default. */
 const WATCH_INTERVAL_MS = 5_000;
 
-/** Waits `ms`, or less when the signal aborts. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-    function done(): void {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    }
-  });
-}
-
 /**
  * The answers of `Watch`: the status now, then every change, until the client leaves. When the
  * server closes, the last answer is `NOT_SERVING` and the stream ends, so it never holds up the
@@ -97,7 +85,7 @@ class WatchStream implements GrpcStream {
       if (this._closing.aborted) {
         return;
       }
-      await sleep(this._intervalMs, stop);
+      await grpcTimer.sleep(this._intervalMs, stop);
     }
   }
 }

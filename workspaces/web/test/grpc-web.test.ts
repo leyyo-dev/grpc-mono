@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { provider, testResets } from '@leyyo/core';
 import { grpcServer } from '@leyyo/grpc';
@@ -6,9 +6,15 @@ import { grpcServer } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
 import { ConnectServerProvider } from '@leyyo/grpc-connect';
 import { grpcWeb } from '@leyyo/grpc-web';
-import { MemoryHttpProvider } from '@leyyo/server';
+import {
+  httpServer,
+  MemoryHttpProvider,
+  type HttpProviderRoute,
+  type HttpReply,
+} from '@leyyo/server';
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await grpcServer.close();
   await testResets.$testRun();
   provider.$testClear('grpc-server');
@@ -87,5 +93,50 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
       body: frame(0, new Uint8Array()),
     });
     expect(missing.status).toBe(404);
+  });
+
+  it("[1.2.3] the caller's address reaches the handler; the message limits of the gRPC server hold", async () => {
+    const routes: HttpProviderRoute[] = [];
+    const addRoute = httpServer.addRoute.bind(httpServer);
+    vi.spyOn(httpServer, 'addRoute').mockImplementation((route) => {
+      routes.push(route);
+      addRoute(route);
+    });
+    MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    ConnectServerProvider.create()
+      .grpc({ port: 0, host: '127.0.0.1', maxReceiveMessageBytes: 64 })
+      .attach();
+    grpcWeb.mount();
+    grpcServer.mount();
+    await grpcServer.listen();
+    const [route] = routes;
+    expect(route).toBeDefined();
+    if (route === undefined) {
+      return;
+    }
+    const call = (method: string, body: Uint8Array): Promise<HttpReply> =>
+      route.handle({
+        method: 'POST',
+        path: `/orders-api/grpc-web/${SuiteService.typeName}/${method}`,
+        params: { service: SuiteService.typeName, method },
+        query: {},
+        headers: { 'content-type': 'application/grpc-web+proto' },
+        body,
+        files: {},
+        ip: '10.0.0.7',
+      });
+    const trace = SuiteService.method.trace;
+    const reply = await call('Trace', frame(0, toBinary(trace.input, create(trace.input, {}))));
+    const [message] = framesOf(reply.body as Uint8Array);
+    const traced = fromBinary(trace.output, message?.bytes ?? new Uint8Array());
+    expect(traced.metadata['suite-request-ip']).toBe('10.0.0.7');
+    // A request above maxReceiveMessageBytes is refused: RESOURCE_EXHAUSTED.
+    const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
+    const padded = frame(0, new Uint8Array([...big, ...new Uint8Array(100)]));
+    const refused = await call('GetOrder', padded);
+    const text = new TextDecoder().decode(
+      (refused.body as Uint8Array | undefined) ?? new Uint8Array(),
+    );
+    expect(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1]).toBe('8');
   });
 });

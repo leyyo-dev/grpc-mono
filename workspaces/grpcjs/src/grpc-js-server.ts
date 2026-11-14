@@ -1,7 +1,7 @@
+import { logger, type ProviderFactory } from '@leyyo/core';
 import type { EventEmitter } from 'node:events';
 import { once } from 'node:events';
 import { fromBinary, toBinary, type DescMethod, type Message } from '@bufbuild/protobuf';
-import { logger, type ProviderFactory } from '@leyyo/core';
 import {
   GrpcServerProvider,
   GrpcServerSetup,
@@ -18,7 +18,7 @@ import {
   ServerCredentials,
   type MethodDefinition,
   type ServerDuplexStream,
-  type ServerErrorResponse,
+  type StatusObject,
   type ServerReadableStream,
   type ServerWritableStream,
   type UntypedHandleCall,
@@ -208,7 +208,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
   ): Promise<void> {
     const outcome = await route.handle(method, inboundOf(call, input));
     if (!outcome.ok) {
-      callback(errorOf(outcome.failure));
+      callback(endStatusOf(outcome.failure));
     } else if ('message' in outcome) {
       callback(null, outcome.message);
     } else {
@@ -226,7 +226,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     const inbound = inboundOf(call, input);
     const outcome = await route.handle(method, inbound);
     if (!outcome.ok) {
-      call.emit('error', errorOf(outcome.failure));
+      call.emit('error', endStatusOf(outcome.failure));
       return;
     }
     if ('message' in outcome) {
@@ -250,7 +250,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     if (outcome.stream.failure === undefined) {
       call.end();
     } else {
-      call.emit('error', errorOf(outcome.stream.failure));
+      call.emit('error', endStatusOf(outcome.stream.failure));
     }
   }
 }
@@ -286,15 +286,14 @@ function inboundOf(
   };
 }
 
-/** The error grpc-js ends a call with: the status, the message and the details in the trailer. */
-function errorOf(failure: GrpcFailure): ServerErrorResponse {
+/**
+ * The status grpc-js ends a failed call with: the code, the message and the details in the
+ * trailer. grpc-js takes a plain status object for both the callback and a stream's `error`.
+ */
+function endStatusOf(failure: GrpcFailure): Partial<StatusObject> {
   const trailer = new Metadata();
   trailer.set('grpc-status-details-bin', Buffer.from(grpcStatus.toStatusBin(failure)));
-  return Object.assign(new Error(failure.message), {
-    code: statusOf(failure.code),
-    details: failure.message,
-    metadata: trailer,
-  });
+  return { code: statusOf(failure.code), details: failure.message, metadata: trailer };
 }
 
 /** The last message of a stream; the server never gives a stream for a single answer. */

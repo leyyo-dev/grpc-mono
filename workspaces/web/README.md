@@ -38,5 +38,12 @@ import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at boot
   `GrpcJsServerProvider`).
 - The CORS options of the HTTP server allow the headers of gRPC-Web: `content-type`,
   `x-grpc-web`, `x-user-agent` and `grpc-timeout`, and expose `grpc-status` and `grpc-message`.
-- A server-streaming method is answered when its stream ends (the HTTP server sends one body);
-  client-streaming and bidi methods have no form in gRPC-Web.
+- A server-streaming method is answered when its stream ends (the HTTP server sends one body: a
+  reply of `@leyyo/server` streams text only, never binary frames); client-streaming and bidi
+  methods have no form in gRPC-Web.
+- The message limits of the gRPC server provider hold here too (`maxReceiveMessageBytes`,
+  `maxSendMessageBytes`, 4 MiB each by default): a larger message is `RESOURCE_EXHAUSTED`.
+- The caller's address (`ip` of the HTTP request) is the call's peer, so `CALL_REQUEST.ip` has
+  it as on the gRPC port.
+- The HTTP request of `@leyyo/server` carries no signal of a browser that went away; the handler's
+  signal aborts on the deadline the browser gave (`grpc-timeout`) and once the answer is read.

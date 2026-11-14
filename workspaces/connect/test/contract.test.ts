@@ -9,6 +9,7 @@ import {
   GrpcClient,
   type GrpcClientProvider,
   grpcContract,
+  TimestampInvalidError,
   GrpcController,
   grpcServer,
   type GrpcServerProvider,
@@ -355,3 +356,71 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
     });
   });
 }
+
+describe('[10.5] dates of a contract', () => {
+  it('[10.5.1] a date before 1970 keeps its nanos positive; one that is no date is an input error', () => {
+    const view = grpcContract.viewOf(OrderApi);
+    const schema = view.service.method['getOrder']?.output;
+    expect(schema).toBeDefined();
+    if (schema === undefined) {
+      return;
+    }
+    const at = (createdAt: unknown): { seconds: bigint; nanos: number } =>
+      (
+        view.fromPlain(schema, { createdAt }) as unknown as {
+          createdAt: { seconds: bigint; nanos: number };
+        }
+      ).createdAt;
+    const before = new Date('1969-12-31T23:59:59.250Z');
+    expect(at(before.toISOString())).toEqual(
+      expect.objectContaining({ seconds: -1n, nanos: 250_000_000 }),
+    );
+    expect(
+      view.toPlain(view.fromPlain(schema, { createdAt: before.toISOString() }))['createdAt'],
+    ).toEqual(before);
+    expect(at(CREATED.toISOString())).toEqual(
+      expect.objectContaining({
+        seconds: BigInt(Math.floor(CREATED.getTime() / 1000)),
+        nanos: 250_000_000,
+      }),
+    );
+    expect(() => at('not a date')).toThrow(TimestampInvalidError);
+    const error = (() => {
+      try {
+        at('not a date');
+      } catch (e) {
+        return e;
+      }
+      return undefined;
+    })();
+    expect((error as TimestampInvalidError).params).toMatchObject({
+      field: 'createdAt',
+      message: 'shop.v1.OrderDto',
+    });
+  });
+});
+
+describe('[10.6] the server after a close', () => {
+  it('[10.6.1] close forgets the handlers and the routes, so a mount starts anew', async () => {
+    ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
+    ConnectClientProvider.create().attach();
+    grpcServer.mount({ controllers: [OrderGrpc] });
+    await grpcServer.listen();
+    expect(grpcServer.routes).toHaveLength(1);
+    await grpcServer.close();
+    expect(grpcServer.routes).toHaveLength(0);
+    expect(grpcServer.paths).toEqual([]);
+    provider.$testClear('grpc-server');
+    ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
+    grpcServer.mount({ controllers: [OrderGrpc] });
+    const address = await grpcServer.listen();
+    expect(grpcServer.routes).toHaveLength(1);
+    const orders = GrpcClient.create('orders-again')
+      .contract(OrderApi)
+      .target(`127.0.0.1:${String(address?.port)}`)
+      .options({ timeoutMs: 5_000 })
+      .attach()
+      .asContract(OrderApi);
+    expect((await orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 5 }))).id).toBe(5);
+  });
+});

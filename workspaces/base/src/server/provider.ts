@@ -1,6 +1,6 @@
+import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
-import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
 
