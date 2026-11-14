@@ -43,6 +43,9 @@ package's `src/fqn.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `leyyo g 
 - Every provider runs the shared provider tests of `@leyyo/grpc/testing` on a real port, also
   against the other provider.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
+- Shared helpers come from the registry: `testTool` of `@leyyo/core/testing` (config sources, the
+  errors a call throws or rejects with, a recording hook transport) and `vitestKit.tempFolder` of
+  `@leyyo/test/vitest` for the `buf` checks.
 
 ## Before committing
 

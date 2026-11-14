@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc-connect",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "The Connect server and client of the Leyyo platform: Connect-ES serves the controllers and sends the calls of @leyyo/grpc",
   "keywords": [
     "leyyo",
@@ -61,10 +61,14 @@
   },
   "devDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/core": "^4.1.218",
+    "@leyyo/core": "^4.1.221",
     "@leyyo/grpc": "*",
     "@leyyo/grpc-grpcjs": "*",
-    "@leyyo/app-infra": "^0.1.36"
+    "@leyyo/app-infra": "^0.1.36",
+    "@leyyo/http": "^4.1.34",
+    "@leyyo/server": "^4.1.65",
+    "@leyyo/test": "^0.1.10",
+    "vitest": "^5.0.5"
   },
   "dependencies": {
     "@connectrpc/connect": "^2.3.0",

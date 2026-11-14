@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  callEndpointTool,
-  config,
-  hub,
-  type HookTransport,
-  provider,
-  testResets,
-} from '@leyyo/core';
+import { callEndpointTool, config, hub, provider, testResets } from '@leyyo/core';
+import { testTool, type RecordingTransport } from '@leyyo/core/testing';
 import {
   GrpcClient,
   type GrpcClientOptions,
@@ -20,32 +14,14 @@ import { SuiteService } from '@leyyo/grpc/testing';
 import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
-/** A hub transport in memory: what was sent upstream. */
-class FakeTransport implements HookTransport {
-  readonly sent: { channel: string; data: object }[] = [];
-
-  send(channel: string, data: object): Promise<void> {
-    this.sent.push({ channel, data });
-    return Promise.resolve();
-  }
-
-  request<R>(): Promise<R> {
-    return Promise.resolve(undefined as R);
-  }
-
-  consume(): Promise<() => Promise<void>> {
-    return Promise.resolve(() => Promise.resolve());
-  }
-
-  /** The endpoints sent on `channel`, as `role tech target source`. */
-  endpoints(channel: string): string[] {
-    return this.sent
-      .filter((s) => s.channel === channel)
-      .map((s) => {
-        const data = s.data as Record<string, string | undefined>;
-        return [data['role'], data['tech'], data['target'], data['source'] ?? '-'].join(' ');
-      });
-  }
+/** The endpoints `transport` was sent on `channel`, as `role tech target source`. */
+function endpointsOf(transport: RecordingTransport, channel: string): string[] {
+  return transport.sent
+    .filter((s) => s.channel === channel)
+    .map((s) => {
+      const data = s.data as Record<string, string | undefined>;
+      return [data['role'], data['tech'], data['target'], data['source'] ?? '-'].join(' ');
+    });
 }
 
 afterEach(async () => {
@@ -102,20 +78,14 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   describe(`[7.${String(suite)}] call endpoints of ${tech} on the hub`, () => {
     it(`[7.${String(suite)}.1] the served methods and the client's methods go up by their template when the hub starts`, async () => {
       config.load({
-        sources: [
-          {
-            name: 'test',
-            keys: () => ['LOG_SHOULD_FETCH_ON_START'],
-            get: (key) => (key === 'LOG_SHOULD_FETCH_ON_START' ? 'false' : undefined),
-          },
-        ],
+        sources: [testTool.source({ LOG_SHOULD_FETCH_ON_START: 'false' })],
       });
       await start(server, client);
-      const central = new FakeTransport();
+      const central = testTool.transport();
       hub.use(central);
-      expect(central.endpoints('grpc.endpoint-declared')).toEqual([]);
+      expect(endpointsOf(central, 'grpc.endpoint-declared')).toEqual([]);
       await hub.start();
-      const declared = central.endpoints('grpc.endpoint-declared');
+      const declared = endpointsOf(central, 'grpc.endpoint-declared');
       expect(declared).toEqual(
         expect.arrayContaining([
           ...['GetOrder', 'Trace', 'Wait', 'Watch', 'Sum', 'Echo'].map(
@@ -135,12 +105,12 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
     });
 
     it(`[7.${String(suite)}.2] a call is observed once on both sides, metadata only`, async () => {
-      const central = new FakeTransport();
+      const central = testTool.transport();
       hub.use(central);
       const suiteClient = await start(server, client);
       await suiteClient.call('getOrder', { orderId: 7n });
       await suiteClient.call('getOrder', { orderId: 8n });
-      expect(central.endpoints('grpc.endpoint-observed').sort()).toEqual([
+      expect(endpointsOf(central, 'grpc.endpoint-observed').sort()).toEqual([
         `client ${tech} ${SERVICE}/GetOrder suite`,
         `server ${tech} ${SERVICE}/GetOrder -`,
       ]);
@@ -152,7 +122,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
     });
 
     it(`[7.${String(suite)}.3] the refresh sends again only the endpoints used since the last one`, async () => {
-      const central = new FakeTransport();
+      const central = testTool.transport();
       hub.use(central);
       const suiteClient = await start(server, client);
       await suiteClient.call('getOrder', { orderId: 7n });
@@ -160,7 +130,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       await suiteClient.call('trace', {});
       central.sent.length = 0;
       callEndpointTool.$testRefresh();
-      expect(central.endpoints('grpc.endpoint-observed').sort()).toEqual([
+      expect(endpointsOf(central, 'grpc.endpoint-observed').sort()).toEqual([
         `client ${tech} ${SERVICE}/Trace suite`,
         `server ${tech} ${SERVICE}/Trace -`,
       ]);

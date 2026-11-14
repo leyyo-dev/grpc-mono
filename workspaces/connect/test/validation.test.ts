@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BadRequestError, provider, testResets } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
   type GrpcClientProvider,
@@ -56,12 +57,9 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         .attach();
       const ok = await checked.call('place', { sku: 'abc', quantity: 2, email: 'a@b.co' });
       expect(ok.sku).toBe('abc');
-      const failed = await checked
-        .call('place', { sku: 'x', quantity: 0, email: 'not-an-email' })
-        .then(
-          () => undefined,
-          (e: unknown) => e,
-        );
+      const failed = await testTool.rejectionOf(
+        checked.call('place', { sku: 'x', quantity: 0, email: 'not-an-email' }),
+      );
       expect(failed).toBeInstanceOf(BadRequestError);
       const params = (failed as BadRequestError).params;
       expect((failed as BadRequestError).name).toBe('MessageInvalidError');

@@ -1,7 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineLiteral, Field, Input, Output, provider, registry, testResets } from '@leyyo/core';
 import {
@@ -51,6 +48,8 @@ class OrderDto {
 
 // The DTOs are named by FQN in the field types above.
 import { setFqn } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import { vitestKit } from '@leyyo/test/vitest';
 setFqn(LineDto, 'test.grpc.contract.LineDto');
 
 const numbers: ProtoNumbers = {
@@ -139,6 +138,14 @@ afterEach(async () => {
   provider.$testClear('grpc-client');
 });
 
+/** What `buf lint` finds in `dir`, as it prints it on stdout; empty when it finds nothing. */
+function bufLint(dir: string): string {
+  const error = testTool.errorOf(() =>
+    execFileSync('npx', ['buf', 'lint', dir], { stdio: 'pipe' }),
+  );
+  return error === undefined ? '' : String((error as { stdout: Buffer }).stdout);
+}
+
 describe('[10.1] the .proto of a contract', () => {
   it('[10.1.1] maps every field type, keeps the given numbers and compiles with buf', () => {
     const files = grpcContract.files(OrderApi, numbers);
@@ -166,28 +173,15 @@ describe('[10.1] the .proto of a contract', () => {
       expect(files.proto).toContain(line);
     }
     // buf compiles it, so other languages can generate from it.
-    const dir = mkdtempSync(join(tmpdir(), 'leyyo-proto-'));
-    try {
-      const file = join(dir, files.protoPath);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, files.proto);
+    const dir = vitestKit.tempFolder({
+      [files.protoPath]: files.proto,
       // The buf.yaml of a {name}-contracts package (leyyo rule mon.2.2.7): DTOs are reused.
-      writeFileSync(
-        join(dir, 'buf.yaml'),
+      'buf.yaml':
         'version: v2\nlint:\n  use: [STANDARD]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
-      );
-      execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
-      // buf lists what it found on stdout; nothing is found.
-      let found = '';
-      try {
-        execFileSync('npx', ['buf', 'lint', dir], { stdio: 'pipe' });
-      } catch (e) {
-        found = String((e as { stdout: Buffer }).stdout);
-      }
-      expect(found).toBe('');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    }).path;
+    execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
+    // buf lists what it found on stdout; nothing is found.
+    expect(bufLint(dir)).toBe('');
   }, 60_000);
 
   it('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
@@ -255,25 +249,12 @@ describe('[10.4] comments of a contract', () => {
     expect(files.proto).toContain('// The stock of the shop.\nservice StockService {');
     expect(files.proto).toContain('  // How many of an item are left.\n  rpc GetStock(');
     expect(files.proto).toContain('  // How many are left.\n  int64 left = 2;');
-    const dir = mkdtempSync(join(tmpdir(), 'leyyo-proto-'));
-    try {
-      const file = join(dir, files.protoPath);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, files.proto);
-      writeFileSync(
-        join(dir, 'buf.yaml'),
+    const dir = vitestKit.tempFolder({
+      [files.protoPath]: files.proto,
+      'buf.yaml':
         'version: v2\nlint:\n  use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC, COMMENT_MESSAGE, COMMENT_ENUM]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
-      );
-      let found = '';
-      try {
-        execFileSync('npx', ['buf', 'lint', dir], { stdio: 'pipe' });
-      } catch (e) {
-        found = String((e as { stdout: Buffer }).stdout);
-      }
-      expect(found).toBe('');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    }).path;
+    expect(bufLint(dir)).toBe('');
   }, 60_000);
 });
 
@@ -385,14 +366,7 @@ describe('[10.5] dates of a contract', () => {
       }),
     );
     expect(() => at('not a date')).toThrow(TimestampInvalidError);
-    const error = (() => {
-      try {
-        at('not a date');
-      } catch (e) {
-        return e;
-      }
-      return undefined;
-    })();
+    const error = testTool.errorOf(() => at('not a date'));
     expect((error as TimestampInvalidError).params).toMatchObject({
       field: 'createdAt',
       message: 'shop.v1.OrderDto',

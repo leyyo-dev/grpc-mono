@@ -12,6 +12,7 @@ import {
   type LogLine,
   type LogWriterOptions,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { GrpcClient, GrpcClientTimeoutError, grpcServer } from '@leyyo/grpc';
 // The suite's controller of SuiteService joins every server this file starts.
 import { SuiteService } from '@leyyo/grpc/testing';
@@ -36,11 +37,7 @@ class ArrayWriterProvider extends LogWriterProvider<string[]> {
   }
 }
 
-const source = (values: Record<string, unknown>): ConfigSource => ({
-  name: 'env',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
+const source = (values: Record<string, unknown>): ConfigSource => testTool.source(values, 'env');
 
 afterEach(async () => {
   await grpcServer.close();
@@ -84,10 +81,7 @@ describe('[13.1] duration thresholds of a client', () => {
       ['warn', 'warn'],
       ['error', 'error'],
     ]);
-    const timedOut = await suite.call('wait', { ms: 500 }, { timeoutMs: 30 }).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const timedOut = await testTool.rejectionOf(suite.call('wait', { ms: 500 }, { timeoutMs: 30 }));
     expect(timedOut).toBeInstanceOf(GrpcClientTimeoutError);
     expect((timedOut as GrpcClientTimeoutError).params['durationKind']).toBe('warn');
     expect(typeof (timedOut as GrpcClientTimeoutError).params['durationMs']).toBe('number');

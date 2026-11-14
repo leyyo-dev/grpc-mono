@@ -8,6 +8,7 @@ import {
   type ProviderFactory,
   ServiceUnavailableError,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
   GrpcClientNetworkError,
@@ -137,7 +138,7 @@ describe('[16.1] the errors and the limits of a call', () => {
         ok: false,
         failure: grpcStatus.failureOf({ name, message: 'x', params: { id: 7 } }, status),
       };
-      return client.call('getOrder', { orderId: 1n }).catch((e: unknown) => e);
+      return testTool.rejectionOf(client.call('getOrder', { orderId: 1n }));
     };
     const fitting = await failedWith('ServiceUnavailableError', 503);
     expect(fitting).toBeInstanceOf(ServiceUnavailableError);
@@ -180,11 +181,11 @@ describe('[16.1] the errors and the limits of a call', () => {
     const thrown = new ConflictError({ reason: 'source' });
     await expect(client.callClientStream('sum', broken(thrown))).rejects.toBe(thrown);
     const seen: unknown[] = [];
-    const failed = await (async () => {
+    const failed = await testTool.rejectionOf(async () => {
       for await (const line of client.callBidiStream('echo', broken(thrown))) {
         seen.push(line);
       }
-    })().catch((e: unknown) => e);
+    });
     expect(failed).toBe(thrown);
     expect(seen).toHaveLength(2);
   });

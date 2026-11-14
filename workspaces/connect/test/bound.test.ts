@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BadRequestError, Field, Fqn, Input, Output, provider, testResets } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   GrpcApi,
   GrpcClient,
@@ -135,12 +136,11 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
       Object.assign(new PlaceRequestDto(), { sku: 'abc', quantity: 3, email: 'a@b.co' }),
     );
     expect(placed.sku).toBe('abcx3');
-    const broken = await checked
-      .place(Object.assign(new PlaceRequestDto(), { sku: 'x', quantity: 3, email: 'a@b.co' }))
-      .then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+    const broken = await testTool.rejectionOf(
+      checked.place(
+        Object.assign(new PlaceRequestDto(), { sku: 'x', quantity: 3, email: 'a@b.co' }),
+      ),
+    );
     expect(broken).toBeInstanceOf(BadRequestError);
   });
 });

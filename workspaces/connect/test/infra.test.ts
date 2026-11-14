@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health, MetricsService } from '@leyyo/app-infra';
 import {
@@ -37,7 +38,7 @@ async function start(
   options: GrpcServerOptions = {},
   metrics?: MetricsService,
 ): Promise<{ suite: GrpcClient<typeof SuiteService>; health: GrpcClient<typeof Health> }> {
-  config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+  config.load({ sources: [testTool.source()] });
   // Metrics of the test's own (inf.7.1); the host's attach of the shared ones is then a no-op.
   grpcMetrics.attach(metrics ?? new MetricsService());
   server({ port: 0, host: '127.0.0.1', drainTimeoutMs: 1_000, ...options });

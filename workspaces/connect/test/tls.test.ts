@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, provider, testResets } from '@leyyo/core';
+import { provider, testResets } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
   type GrpcClientProvider,
@@ -104,30 +105,22 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
 
 describe('[8.3] TLS options', () => {
   it('[8.3.1] wrong options are developer errors', () => {
-    const codeOf = (fn: () => unknown): string | undefined => {
-      try {
-        fn();
-      } catch (e) {
-        return e instanceof DeveloperError ? e.code : String(e);
-      }
-      return undefined;
-    };
     expect(
-      codeOf(() =>
+      testTool.codeOf(() =>
         GrpcJsServerProvider.create()
           .grpc({ tls: { ca: 'x' } })
           .attach(),
       ),
     ).toBe('leyyo.grpc.invalid-tls');
     expect(
-      codeOf(() =>
+      testTool.codeOf(() =>
         GrpcClient.create('bad')
           .service(SuiteService)
           .options({ tls: { cert: 'only-cert' } }),
       ),
     ).toBe('leyyo.grpc.invalid-tls');
     expect(
-      codeOf(() =>
+      testTool.codeOf(() =>
         GrpcClient.create('bad2')
           .service(SuiteService)
           .options({ tls: { isClientCertRequired: true } }),
