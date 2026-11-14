@@ -23,7 +23,7 @@
 gRPC of the Leyyo platform for Node.js: the `grpc-server` and `grpc-client` areas and their
 providers. The design is in `docs/design.md`, the later phases in `docs/todo.md`.
 
-Workspaces (all share one version):
+Workspaces (each versions on its own):
 
 - `workspaces/base`: `@leyyo/grpc`, the areas, the controllers, the clients and the errors
   (`x-be-component`).
