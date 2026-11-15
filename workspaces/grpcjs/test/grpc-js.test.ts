@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { create, type Message } from '@bufbuild/protobuf';
 import { provider, ServiceUnavailableError } from '@leyyo/core';
 import {
@@ -18,7 +20,7 @@ grpcSuite(2, {
 });
 
 describe('[2.3] the signal of a grpc-js call', () => {
-  it('[2.3.1] an aborted signal cancels at once; an ended call leaves no listener', async () => {
+  test('[2.3.1] an aborted signal cancels at once; an ended call leaves no listener', async () => {
     // The server and the client provider of the suite above.
     const channel = provider
       .get(GrpcClientProvider)
@@ -42,17 +44,19 @@ describe('[2.3] the signal of a grpc-js call', () => {
       timeoutMs: 5_000,
       signal,
     });
-    expect(reply.ok).toBe(true);
-    await expect.poll(() => removed).toEqual(added);
-    expect(added).toHaveLength(1);
+    assert.equal(reply.ok, true);
+    await vi.waitFor(() => {
+      testMatch.same(removed, added);
+    });
+    assert.equal(added.length, 1);
     const startedAt = performance.now();
     const cancelled = await channel.unary(method, create(method.input, { ms: 2_000 }), {
       metadata: {},
       timeoutMs: 5_000,
       signal: AbortSignal.abort(),
     });
-    expect(cancelled.ok ? undefined : cancelled.failure.code).toBe(1);
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    assert.equal(cancelled.ok ? undefined : cancelled.failure.code, 1);
+    assert.ok(performance.now() - startedAt < 1_000);
     channel.close();
   });
 });
@@ -99,7 +103,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     };
   }
 
-  it('[2.4.1] a client stream whose answer fails is INTERNAL at once, not at its deadline', async () => {
+  test('[2.4.1] a client stream whose answer fails is INTERNAL at once, not at its deadline', async () => {
     const { channel, close } = await serve(() => Promise.resolve(failing()));
     const method = SuiteService.method.sum;
     const none: AsyncIterable<never> = {
@@ -109,23 +113,23 @@ describe('[2.4] a route that fails under grpc-js', () => {
     };
     const startedAt = performance.now();
     const reply = await channel.clientStream(method, none, { metadata: {}, timeoutMs: 3_000 });
-    expect(reply.ok ? undefined : reply.failure.code).toBe(13);
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    assert.equal(reply.ok ? undefined : reply.failure.code, 13);
+    assert.ok(performance.now() - startedAt < 1_000);
     await close();
   });
 
-  it('[2.4.2] a route that throws still answers a unary call, INTERNAL', async () => {
+  test('[2.4.2] a route that throws still answers a unary call, INTERNAL', async () => {
     const { channel, close } = await serve(() => Promise.reject(new ServiceUnavailableError()));
     const method = SuiteService.method.getOrder;
     const reply = await channel.unary(method, create(method.input, {}), {
       metadata: {},
       timeoutMs: 3_000,
     });
-    expect(reply.ok ? undefined : reply.failure.code).toBe(13);
+    assert.equal(reply.ok ? undefined : reply.failure.code, 13);
     await close();
   });
 
-  it('[2.4.3] a server stream whose messages fail is ended INTERNAL; nothing escapes', async () => {
+  test('[2.4.3] a server stream whose messages fail is ended INTERNAL; nothing escapes', async () => {
     const { channel, close } = await serve(() => Promise.resolve(failing()));
     const method = SuiteService.method.watch;
     const stream = channel.serverStream(method, create(method.input, {}), {
@@ -137,9 +141,9 @@ describe('[2.4] a route that fails under grpc-js', () => {
     for await (const message of stream) {
       messages.push(message);
     }
-    expect(messages).toEqual([]);
-    expect(stream.failure?.code).toBe(13);
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    testMatch.same(messages, []);
+    assert.equal(stream.failure?.code, 13);
+    assert.ok(performance.now() - startedAt < 1_000);
     await close();
   });
 
@@ -167,7 +171,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     };
   }
 
-  it('[2.4.4] a client stream the server ends first stops pumping and gives its requests back', async () => {
+  test('[2.4.4] a client stream the server ends first stops pumping and gives its requests back', async () => {
     const method = SuiteService.method.sum;
     // Answers at once, without reading the requests.
     const { channel, close } = await serve(() =>
@@ -178,37 +182,44 @@ describe('[2.4] a route that fails under grpc-js', () => {
       metadata: {},
       timeoutMs: 3_000,
     });
-    expect(reply.ok ? reply.message : undefined).toMatchObject({ sku: 'early' });
+    testMatch.like(reply.ok ? reply.message : undefined, { sku: 'early' });
     await vi.waitFor(() => {
-      expect(source.returned()).toBe(true);
+      assert.equal(source.returned(), true);
     });
     await close();
   });
 
-  it('[2.4.5] requests that fail cancel the call and reject it with their own error', async () => {
+  test('[2.4.5] requests that fail cancel the call and reject it with their own error', async () => {
     const method = SuiteService.method.sum;
     const { channel, close } = await serve(() => new Promise<never>(() => undefined));
     const broken = new TypeError('the source broke');
     const lines: AsyncIterable<Message> = {
       [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(broken) }),
     };
-    await expect(
+    await assert.rejects(
       channel.clientStream(method, lines, { metadata: {}, timeoutMs: 3_000 }),
-    ).rejects.toBe(broken);
+      (e: unknown) => {
+        assert.equal(e, broken);
+        return true;
+      },
+    );
     const bidi = channel.bidiStream(SuiteService.method.echo, lines, {
       metadata: {},
       timeoutMs: 3_000,
     });
     const read = async (): Promise<void> => {
       for await (const message of bidi) {
-        expect(message).toBeUndefined();
+        assert.equal(message, undefined);
       }
     };
-    await expect(read()).rejects.toBe(broken);
+    await assert.rejects(read(), (e: unknown) => {
+      assert.equal(e, broken);
+      return true;
+    });
     await close();
   });
 
-  it('[2.4.6] a stream opened late keeps the deadline it was given', async () => {
+  test('[2.4.6] a stream opened late keeps the deadline it was given', async () => {
     const { channel, close } = await serve(() => new Promise<never>(() => undefined));
     const method = SuiteService.method.watch;
     const stream = channel.serverStream(method, create(method.input, {}), {
@@ -219,10 +230,10 @@ describe('[2.4] a route that fails under grpc-js', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     const startedAt = performance.now();
     for await (const message of stream) {
-      expect(message).toBeUndefined();
+      assert.equal(message, undefined);
     }
-    expect(stream.failure?.code).toBe(4);
-    expect(performance.now() - startedAt).toBeLessThan(250);
+    assert.equal(stream.failure?.code, 4);
+    assert.ok(performance.now() - startedAt < 250);
     await close();
   });
 });

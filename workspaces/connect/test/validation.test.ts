@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { BadRequestError, provider, testResets } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
   type GrpcClientProvider,
@@ -45,7 +46,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   const suite = index + 1;
 
   describe(`[11.${String(suite)}] protovalidate rules of ${tech}`, () => {
-    it(`[11.${String(suite)}.1] a request that keeps the rules is served; one that breaks them is INVALID_ARGUMENT`, async () => {
+    test(`[11.${String(suite)}.1] a request that keeps the rules is served; one that breaks them is INVALID_ARGUMENT`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [CheckedGrpc] });
@@ -56,20 +57,20 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         .options({ timeoutMs: 5_000 })
         .attach();
       const ok = await checked.call('place', { sku: 'abc', quantity: 2, email: 'a@b.co' });
-      expect(ok.sku).toBe('abc');
+      assert.equal(ok.sku, 'abc');
       const failed = await testTool.rejectionOf(
         checked.call('place', { sku: 'x', quantity: 0, email: 'not-an-email' }),
       );
-      expect(failed).toBeInstanceOf(BadRequestError);
-      const params = (failed as BadRequestError).params;
-      expect((failed as BadRequestError).name).toBe('MessageInvalidError');
-      expect(params['violations']).toEqual([
+      assert.ok(failed instanceof BadRequestError);
+      const params = failed.params;
+      assert.equal(failed.name, 'MessageInvalidError');
+      testMatch.same(params['violations'], [
         { field: 'sku', rule: 'string.min_len' },
         { field: 'quantity', rule: 'int32.gt_lte' },
         { field: 'email', rule: 'string.email' },
       ]);
       // The values never leave the server.
-      expect(JSON.stringify(params)).not.toContain('not-an-email');
+      assert.ok(!JSON.stringify(params).includes('not-an-email'));
     });
   });
 }

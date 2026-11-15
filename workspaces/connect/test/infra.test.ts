@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, provider } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health, MetricsService } from '@leyyo/app-infra';
 import {
@@ -69,14 +70,14 @@ for (const [index, [name, server]] of servers.entries()) {
   const suite = index + 1;
 
   describe(`[6.${String(suite)}] the ${name} server with @leyyo/app-infra`, () => {
-    it(`[6.${String(suite)}.1] health answers from the readiness report of @leyyo/app-infra`, async () => {
+    test(`[6.${String(suite)}.1] health answers from the readiness report of @leyyo/app-infra`, async () => {
       health.register({ name: 'database', check: () => Promise.reject(new Error('down')) });
       const clients = await start(server);
       const down = await clients.health.call('check', { service: '' });
-      expect(down.status).toBe(ServingStatus.NOT_SERVING);
+      assert.equal(down.status, ServingStatus.NOT_SERVING);
     });
 
-    it(`[6.${String(suite)}.2] a non-critical check that fails still serves; a shutdown does not`, async () => {
+    test(`[6.${String(suite)}.2] a non-critical check that fails still serves; a shutdown does not`, async () => {
       health.register({
         name: 'cache',
         critical: false,
@@ -86,37 +87,45 @@ for (const [index, [name, server]] of servers.entries()) {
       const degraded = await clients.health.call('check', { service: '' });
       health.markShuttingDown('test');
       const leaving = await clients.health.call('check', { service: '' });
-      expect([degraded.status, leaving.status]).toEqual([
-        ServingStatus.SERVING,
-        ServingStatus.NOT_SERVING,
-      ]);
+      testMatch.same(
+        [degraded.status, leaving.status],
+        [ServingStatus.SERVING, ServingStatus.NOT_SERVING],
+      );
     });
 
-    it(`[6.${String(suite)}.3] calls are counted by the name of their status, streams once, health not`, async () => {
+    test(`[6.${String(suite)}.3] calls are counted by the name of their status, streams once, health not`, async () => {
       const service = new MetricsService();
       const clients = await start(server, {}, service);
       await clients.suite.call('getOrder', { orderId: 7n });
-      await expect(clients.suite.call('getOrder', { orderId: 13n })).rejects.toBeDefined();
+      await assert.rejects(clients.suite.call('getOrder', { orderId: 13n }));
       await collect(clients.suite.callServerStream('watch', { orderId: 7n, count: 3 }));
       await clients.health.call('check', { service: '' });
       const labels = 'grpc_service="leyyo.grpc.suite.SuiteService"';
-      await expect
-        .poll(() => service.render())
-        .toContain(`grpc_server_handled_total{${labels},grpc_method="Watch",grpc_code="OK"} 1`);
+      await vi.waitFor(async () => {
+        assert.ok(
+          (await service.render()).includes(
+            `grpc_server_handled_total{${labels},grpc_method="Watch",grpc_code="OK"} 1`,
+          ),
+        );
+      });
       const text = await service.render();
-      expect(text).toContain(
-        `grpc_server_handled_total{${labels},grpc_method="GetOrder",grpc_code="OK"} 1`,
+      assert.ok(
+        text.includes(
+          `grpc_server_handled_total{${labels},grpc_method="GetOrder",grpc_code="OK"} 1`,
+        ),
       );
-      expect(text).toContain(
-        `grpc_server_handled_total{${labels},grpc_method="GetOrder",grpc_code="ALREADY_EXISTS"} 1`,
+      assert.ok(
+        text.includes(
+          `grpc_server_handled_total{${labels},grpc_method="GetOrder",grpc_code="ALREADY_EXISTS"} 1`,
+        ),
       );
-      expect(text).toContain(
-        `grpc_server_handling_seconds_count{${labels},grpc_method="GetOrder"} 2`,
+      assert.ok(
+        text.includes(`grpc_server_handling_seconds_count{${labels},grpc_method="GetOrder"} 2`),
       );
-      expect(text).not.toContain('grpc.health.v1');
+      assert.ok(!text.includes('grpc.health.v1'));
     });
 
-    it(`[6.${String(suite)}.4] Watch ends with NOT_SERVING when the server closes`, async () => {
+    test(`[6.${String(suite)}.4] Watch ends with NOT_SERVING when the server closes`, async () => {
       const clients = await start(server);
       const seen: ServingStatus[] = [];
       const watching = (async () => {
@@ -124,17 +133,22 @@ for (const [index, [name, server]] of servers.entries()) {
           seen.push(reply.status);
         }
       })();
-      await expect.poll(() => seen).toEqual([ServingStatus.SERVING]);
+      await vi.waitFor(() => {
+        testMatch.same(seen, [ServingStatus.SERVING]);
+      });
       await grpcServer.close();
       await watching;
-      expect(seen).toEqual([ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
+      testMatch.same(seen, [ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
     });
 
-    it(`[6.${String(suite)}.5] health: false leaves the health service out`, async () => {
+    test(`[6.${String(suite)}.5] health: false leaves the health service out`, async () => {
       const clients = await start(server, { health: false });
-      await expect(clients.health.call('check', { service: '' })).rejects.toMatchObject({
-        name: 'NotImplementedError',
-      });
+      await assert.rejects(
+        clients.health.call('check', { service: '' }),
+        testMatch.error({
+          name: 'NotImplementedError',
+        }),
+      );
     });
   });
 }

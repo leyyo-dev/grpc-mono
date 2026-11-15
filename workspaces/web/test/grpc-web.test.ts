@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { provider, testResets } from '@leyyo/core';
 import { grpcMetrics, grpcServer } from '@leyyo/grpc';
@@ -55,25 +56,25 @@ async function start(): Promise<MemoryHttpProvider> {
 const getOrder = SuiteService.method.getOrder;
 
 describe('[1.2] gRPC-Web on the HTTP server', () => {
-  it('[1.2.1] a browser call of a unary method is answered with its message and trailers', async () => {
+  test('[1.2.1] a browser call of a unary method is answered with its message and trailers', async () => {
     const http = await start();
-    expect(grpcWeb.path).toBe('/orders-api/grpc-web/:service/:method');
+    assert.equal(grpcWeb.path, '/orders-api/grpc-web/:service/:method');
     const reply = await http.inject({
       method: 'POST',
       path: `/orders-api/grpc-web/${SuiteService.typeName}/GetOrder`,
       headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1' },
       body: frame(0, toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }))),
     });
-    expect(reply.status).toBe(200);
-    expect(reply.contentType).toBe('application/grpc-web+proto');
+    assert.equal(reply.status, 200);
+    assert.equal(reply.contentType, 'application/grpc-web+proto');
     const [message, trailers] = framesOf(reply.body as Uint8Array);
-    expect(message?.flag).toBe(0);
-    expect(fromBinary(getOrder.output, message?.bytes ?? new Uint8Array()).id).toBe(7n);
-    expect(trailers?.flag).toBe(0x80);
-    expect(new TextDecoder().decode(trailers?.bytes)).toContain('grpc-status: 0');
+    assert.equal(message?.flag, 0);
+    assert.equal(fromBinary(getOrder.output, message.bytes).id, 7n);
+    assert.equal(trailers?.flag, 0x80);
+    assert.ok(new TextDecoder().decode(trailers.bytes).includes('grpc-status: 0'));
   });
 
-  it('[1.2.2] an error of the handler is a grpc-status in the answer; an unknown method is 404', async () => {
+  test('[1.2.2] an error of the handler is a grpc-status in the answer; an unknown method is 404', async () => {
     const http = await start();
     const locked = await http.inject({
       method: 'POST',
@@ -85,18 +86,18 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
       (locked.body as Uint8Array | undefined) ?? new Uint8Array(),
     );
     const status = locked.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1];
-    expect(status).not.toBe('0');
-    expect(status).toBeDefined();
+    assert.notEqual(status, '0');
+    assert.notEqual(status, undefined);
     const missing = await http.inject({
       method: 'POST',
       path: '/orders-api/grpc-web/no.Such/Thing',
       headers: { 'content-type': 'application/grpc-web+proto' },
       body: frame(0, new Uint8Array()),
     });
-    expect(missing.status).toBe(404);
+    assert.equal(missing.status, 404);
   });
 
-  it("[1.2.3] the caller's address reaches the handler; the message limits of the gRPC server hold", async () => {
+  test("[1.2.3] the caller's address reaches the handler; the message limits of the gRPC server hold", async () => {
     const routes: HttpProviderRoute[] = [];
     const addRoute = httpServer.addRoute.bind(httpServer);
     vi.spyOn(httpServer, 'addRoute').mockImplementation((route) => {
@@ -111,7 +112,7 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     grpcServer.mount();
     await grpcServer.listen();
     const [route] = routes;
-    expect(route).toBeDefined();
+    assert.notEqual(route, undefined);
     if (route === undefined) {
       return;
     }
@@ -130,7 +131,7 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     const reply = await call('Trace', frame(0, toBinary(trace.input, create(trace.input, {}))));
     const [message] = framesOf(reply.body as Uint8Array);
     const traced = fromBinary(trace.output, message?.bytes ?? new Uint8Array());
-    expect(traced.metadata['suite-request-ip']).toBe('10.0.0.7');
+    assert.equal(traced.metadata['suite-request-ip'], '10.0.0.7');
     // A request above maxReceiveMessageBytes is refused: RESOURCE_EXHAUSTED.
     const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
     const padded = frame(0, new Uint8Array([...big, ...new Uint8Array(100)]));
@@ -138,7 +139,7 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     const text = new TextDecoder().decode(
       (refused.body as Uint8Array | undefined) ?? new Uint8Array(),
     );
-    expect(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1]).toBe('8');
+    assert.equal(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1], '8');
   });
 });
 
@@ -197,7 +198,7 @@ const watch = SuiteService.method.watch;
 const trace = SuiteService.method.trace;
 
 describe('[1.3] gRPC-Web streams and guards', () => {
-  it('[1.3.1] a server stream sends its frames before it ends and stops when the client leaves', async () => {
+  test('[1.3.1] a server stream sends its frames before it ends and stops when the client leaves', async () => {
     const handled = vi.spyOn(grpcMetrics, 'handled');
     const call = await startRoute();
     // An endless stream: count 0 sends a message every 20 ms until the call ends.
@@ -208,42 +209,47 @@ describe('[1.3] gRPC-Web streams and guards', () => {
       ),
       2_000,
     );
-    expect(reply.status).toBe(200);
-    expect(reply.stream?.contentType).toBe('application/grpc-web+proto');
-    const chunks = reply.stream?.chunks[Symbol.asyncIterator]();
+    assert.equal(reply.status, 200);
+    assert.equal(reply.stream?.contentType, 'application/grpc-web+proto');
+    const chunks = reply.stream.chunks[Symbol.asyncIterator]();
     let read = new Uint8Array();
     while (framesOf(read).filter((f) => f.flag === 0).length < 2) {
-      const next = await within(chunks?.next() ?? Promise.reject(new Error('no stream')), 2_000);
-      expect(next.done).toBe(false);
+      const next = await within(chunks.next(), 2_000);
+      assert.equal(next.done, false);
       read = new Uint8Array([...read, ...(next.value as Uint8Array)]);
     }
     const [first] = framesOf(read);
-    expect(fromBinary(watch.output, first?.bytes ?? new Uint8Array()).id).toBe(4n);
+    assert.equal(fromBinary(watch.output, first?.bytes ?? new Uint8Array()).id, 4n);
     // The client goes away: the HTTP server ends the frames (Readable.from → return()).
-    await chunks?.return?.();
-    await expect.poll(() => handled.mock.calls.some(([, method]) => method === 'Watch')).toBe(true);
+    await chunks.return?.();
+    await vi.waitFor(() => {
+      assert.equal(
+        handled.mock.calls.some(([, method]) => method === 'Watch'),
+        true,
+      );
+    });
   });
 
-  it('[1.3.2] a mount after a close serves the new routes, also when as many as before', async () => {
+  test('[1.3.2] a mount after a close serves the new routes, also when as many as before', async () => {
     const call = await startRoute();
     const getOrderBody = frame(
       0,
       toBinary(getOrder.input, create(getOrder.input, { orderId: 7n })),
     );
-    expect((await call('GetOrder', getOrderBody)).status).toBe(200);
+    assert.equal((await call('GetOrder', getOrderBody)).status, 200);
     await grpcServer.close();
     grpcServer.mount();
     const [route] = grpcServer.routes;
-    expect(route).toBeDefined();
+    assert.notEqual(route, undefined);
     if (route === undefined) {
       return;
     }
     const handle = vi.spyOn(route, 'handle');
-    expect((await call('GetOrder', getOrderBody)).status).toBe(200);
-    expect(handle).toHaveBeenCalled();
+    assert.equal((await call('GetOrder', getOrderBody)).status, 200);
+    assert.ok(handle.mock.calls.length > 0);
   });
 
-  it("[1.3.3] the caller's baggage is read only when the HTTP server trusts its callers", async () => {
+  test("[1.3.3] the caller's baggage is read only when the HTTP server trusts its callers", async () => {
     const tenantOf = (reply: HttpReply): string | undefined => {
       const [message] = framesOf(reply.body as Uint8Array);
       return fromBinary(trace.output, message?.bytes ?? new Uint8Array()).metadata['suite-tenant'];
@@ -251,17 +257,17 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     const body = frame(0, toBinary(trace.input, create(trace.input, {})));
     const baggage = { baggage: 'leyyo.grpc.suite.Tenant.tenantId=%22t-w%22' };
     const untrusted = await startRoute();
-    expect(tenantOf(await untrusted('Trace', body, baggage))).toBe('');
+    assert.equal(tenantOf(await untrusted('Trace', body, baggage)), '');
     await grpcServer.close();
     await testResets.$testRun();
     provider.$testClear('grpc-server');
     provider.$testClear('http-server');
     vi.restoreAllMocks();
     const trusted = await startRoute({ isBaggageTrusted: true });
-    expect(tenantOf(await trusted('Trace', body, baggage))).toBe('t-w');
+    assert.equal(tenantOf(await trusted('Trace', body, baggage)), 't-w');
   });
 
-  it('[1.3.4] a request is read within the body limit of the HTTP server when it is smaller', async () => {
+  test('[1.3.4] a request is read within the body limit of the HTTP server when it is smaller', async () => {
     const call = await startRoute({ bodyLimitBytes: 64 });
     const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
     const refused = await call(
@@ -271,6 +277,6 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     const text = new TextDecoder().decode(
       (refused.body as Uint8Array | undefined) ?? new Uint8Array(),
     );
-    expect(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1]).toBe('8');
+    assert.equal(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1], '8');
   });
 });

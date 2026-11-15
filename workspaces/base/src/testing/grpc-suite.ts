@@ -14,7 +14,9 @@ import {
   provider,
   ServiceUnavailableError,
 } from '@leyyo/core';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   OrderSchema,
@@ -241,9 +243,10 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
   });
 
   describe(`${id(1)} gRPC providers`, () => {
-    it(`${id(1, 1)} answers with every kind of field: int64, bytes, enum, map, oneof, lists`, async () => {
+    test(`${id(1, 1)} answers with every kind of field: int64, bytes, enum, map, oneof, lists`, async () => {
       const order = await client.call('getOrder', { orderId: 7n }, { metadata: { user: 'ada' } });
-      expect(order).toEqual(
+      testMatch.same(
+        order,
         create(OrderSchema, {
           id: 7n,
           user: 'ada',
@@ -258,112 +261,119 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    it(`${id(1, 2)} an error comes back as its own class, with its params`, async () => {
+    test(`${id(1, 2)} an error comes back as its own class, with its params`, async () => {
       const failed = client.call('getOrder', { orderId: 13n });
-      await expect(failed).rejects.toBeInstanceOf(OrderLockedError);
-      await expect(failed).rejects.toMatchObject({
-        params: { orderId: 13, user: 'ada', lines: ['a', 'b'] },
-      });
+      await assert.rejects(failed, OrderLockedError);
+      await assert.rejects(
+        failed,
+        testMatch.error({
+          params: { orderId: 13, user: 'ada', lines: ['a', 'b'] },
+        }),
+      );
     });
 
-    it(`${id(1, 3)} the error travels as a standard google.rpc.ErrorInfo, other languages read it`, async () => {
+    test(`${id(1, 3)} the error travels as a standard google.rpc.ErrorInfo, other languages read it`, async () => {
       const method = SuiteService.method.getOrder;
       const reply = await provider
         .get(GrpcClientProvider)
         .open(target)
         .unary(method, create(method.input, { orderId: 13n }), { metadata: {}, timeoutMs: 5_000 });
-      expect(reply.ok).toBe(false);
-      if (reply.ok) {
-        return;
-      }
-      expect(reply.failure.code).toBe(6);
-      expect(reply.failure.message).toBe('Order 13 is locked');
+      assert.equal(reply.ok, false);
+      assert.equal(reply.failure.code, 6);
+      assert.equal(reply.failure.message, 'Order 13 is locked');
       const [detail] = reply.failure.details;
-      expect(detail?.type).toBe('google.rpc.ErrorInfo');
-      const info = fromBinary(ErrorInfoSchema, detail?.value ?? new Uint8Array());
-      expect(info).toMatchObject({
+      assert.equal(detail?.type, 'google.rpc.ErrorInfo');
+      const info = fromBinary(ErrorInfoSchema, detail.value);
+      testMatch.like(info, {
         reason: 'OrderLockedError',
         domain: 'leyyo',
         metadata: { orderId: '13', user: 'ada', lines: '["a","b"]' },
       });
-      expect(info.metadata['$json']?.split(',')).toEqual(
-        expect.arrayContaining(['orderId', 'lines']),
-      );
+      testMatch.same(info.metadata['$json']?.split(','), testMatch.someOf(['orderId', 'lines']));
     });
 
-    it(`${id(1, 4)} the handler runs with the caller's correlation id, metadata and deadline`, async () => {
+    test(`${id(1, 4)} the handler runs with the caller's correlation id, metadata and deadline`, async () => {
       const reply = await asl.run(
         'test',
         () => client.call('trace', {}, { metadata: { user: 'ada' } }),
         { correlationId: 'corr-1' },
       );
-      expect(reply.correlationId).toBe('corr-1');
-      expect(reply.method).toBe('/leyyo.grpc.suite.SuiteService/Trace');
-      expect(reply.metadata['user']).toBe('ada');
-      expect(reply.hasDeadline).toBe(true);
+      assert.equal(reply.correlationId, 'corr-1');
+      assert.equal(reply.method, '/leyyo.grpc.suite.SuiteService/Trace');
+      assert.equal(reply.metadata['user'], 'ada');
+      assert.equal(reply.hasDeadline, true);
     });
 
-    it(`${id(1, 5)} a method without a handler is UNIMPLEMENTED`, async () => {
-      await expect(client.call('missing', { ms: 1 })).rejects.toBeInstanceOf(NotImplementedError);
+    test(`${id(1, 5)} a method without a handler is UNIMPLEMENTED`, async () => {
+      await assert.rejects(client.call('missing', { ms: 1 }), NotImplementedError);
     });
 
-    it(`${id(1, 6)} a passed deadline fails the call and aborts the handler's signal`, async () => {
+    test(`${id(1, 6)} a passed deadline fails the call and aborts the handler's signal`, async () => {
       const before = waits.length;
-      await expect(
+      await assert.rejects(
         client.call('wait', create(WaitRequestSchema, { ms: 2_000 }), { timeoutMs: 100 }),
-      ).rejects.toBeInstanceOf(GrpcClientTimeoutError);
-      await expect.poll(() => waits.slice(before)).toEqual([true]);
+        GrpcClientTimeoutError,
+      );
+      await vi.waitFor(() => {
+        testMatch.same(waits.slice(before), [true]);
+      });
     });
 
-    it(`${id(1, 7)} the caller's signal cancels the call`, async () => {
+    test(`${id(1, 7)} the caller's signal cancels the call`, async () => {
       const controller = new AbortController();
       const call = client.call('wait', { ms: 2_000 }, { signal: controller.signal });
       setTimeout(() => {
         controller.abort();
       }, 50);
-      await expect(call).rejects.toBeInstanceOf(GrpcClientCanceledError);
+      await assert.rejects(call, GrpcClientCanceledError);
     });
 
-    it(`${id(1, 9)} a server that cannot be reached is a network error`, async () => {
+    test(`${id(1, 9)} a server that cannot be reached is a network error`, async () => {
       const dead = setup.target('dead', '127.0.0.1:1');
-      await expect(dead.call('trace', {})).rejects.toBeInstanceOf(GrpcClientNetworkError);
+      await assert.rejects(dead.call('trace', {}), GrpcClientNetworkError);
     });
 
-    it(`${id(1, 10)} a server stream gives its messages as the handler yields them`, async () => {
+    test(`${id(1, 10)} a server stream gives its messages as the handler yields them`, async () => {
       const orders = await collect(client.callServerStream('watch', { orderId: 7n, count: 3 }));
-      expect(orders.map((o) => [o.id, o.user])).toEqual([
-        [7n, 'server-stream:0'],
-        [7n, 'server-stream:1'],
-        [7n, 'server-stream:2'],
-      ]);
+      testMatch.same(
+        orders.map((o) => [o.id, o.user]),
+        [
+          [7n, 'server-stream:0'],
+          [7n, 'server-stream:1'],
+          [7n, 'server-stream:2'],
+        ],
+      );
     });
 
-    it(`${id(1, 11)} an error of a server stream comes after its messages, as its own class`, async () => {
+    test(`${id(1, 11)} an error of a server stream comes after its messages, as its own class`, async () => {
       const users: string[] = [];
       const reading = (async () => {
         for await (const order of client.callServerStream('watch', { orderId: 13n, count: 5 })) {
           users.push(order.user);
         }
       })();
-      await expect(reading).rejects.toBeInstanceOf(OrderLockedError);
-      expect(users).toEqual(['server-stream:0', 'server-stream:1']);
+      await assert.rejects(reading, OrderLockedError);
+      testMatch.same(users, ['server-stream:0', 'server-stream:1']);
     });
 
-    it(`${id(1, 12)} a client stream sends its messages as they come and gets one answer`, async () => {
+    test(`${id(1, 12)} a client stream sends its messages as they come and gets one answer`, async () => {
       const sum = await client.callClientStream('sum', lines());
-      expect([sum.sku, sum.quantity]).toEqual(['a,b,c', 6]);
+      testMatch.same([sum.sku, sum.quantity], ['a,b,c', 6]);
     });
 
-    it(`${id(1, 13)} a bidi stream sends and reads at the same time`, async () => {
+    test(`${id(1, 13)} a bidi stream sends and reads at the same time`, async () => {
       const echoed = await collect(client.callBidiStream('echo', lines()));
-      expect(echoed.map((l) => [l.sku, l.quantity])).toEqual([
-        ['A:bidi', 1],
-        ['B:bidi', 2],
-        ['C:bidi', 3],
-      ]);
+      testMatch.same(
+        echoed.map((l) => [l.sku, l.quantity]),
+        [
+          ['A:bidi', 1],
+          ['B:bidi', 2],
+          ['C:bidi', 3],
+        ],
+      );
     });
 
-    it(`${id(1, 14)} leaving a server stream early cancels it; the handler's signal aborts`, async () => {
+    test(`${id(1, 14)} leaving a server stream early cancels it; the handler's signal aborts`, async () => {
       const before = waits.length;
       const users: string[] = [];
       for await (const order of client.callServerStream('watch', { orderId: 1n, count: 0 })) {
@@ -372,29 +382,31 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
           break;
         }
       }
-      expect(users).toHaveLength(2);
-      await expect.poll(() => waits.slice(before)).toEqual([true]);
+      assert.equal(users.length, 2);
+      await vi.waitFor(() => {
+        testMatch.same(waits.slice(before), [true]);
+      });
     });
 
-    it(`${id(1, 15)} the call fields of the context say the service, the method and the type`, async () => {
+    test(`${id(1, 15)} the call fields of the context say the service, the method and the type`, async () => {
       const reply = await client.call('trace', {});
-      expect([reply.callService, reply.callMethod, reply.callType]).toEqual([
-        'leyyo.grpc.suite.SuiteService',
-        'Trace',
-        'unary',
-      ]);
+      testMatch.same(
+        [reply.callService, reply.callMethod, reply.callType],
+        ['leyyo.grpc.suite.SuiteService', 'Trace', 'unary'],
+      );
     });
 
-    it(`${id(1, 17)} middleware reads the metadata and the address as CALL_REQUEST`, async () => {
+    test(`${id(1, 17)} middleware reads the metadata and the address as CALL_REQUEST`, async () => {
       const reply = await client.call('trace', {}, { metadata: { user: 'ada' } });
-      expect(reply.metadata['suite-request-user']).toBe('ada');
+      assert.equal(reply.metadata['suite-request-user'], 'ada');
       // A plain address without its port; Connect gives none (todo [12]).
-      expect(reply.metadata['suite-request-ip']).toMatch(
+      assert.match(
+        reply.metadata['suite-request-ip'] ?? '',
         /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)?$/,
       );
     });
 
-    it(`${id(1, 18)} an error answers in the language the middleware set for the call`, async () => {
+    test(`${id(1, 18)} an error answers in the language the middleware set for the call`, async () => {
       errorTexts.use(
         new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
       );
@@ -402,14 +414,14 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         const failed: unknown = await client
           .call('getOrder', { orderId: 13n }, { metadata: { 'accept-language': 'tr' } })
           .catch((e: unknown) => e);
-        expect(failed).toBeInstanceOf(OrderLockedError);
-        expect((failed as OrderLockedError).message).toBe('Sipariş 13 kilitli');
+        assert.ok(failed instanceof OrderLockedError);
+        assert.equal(failed.message, 'Sipariş 13 kilitli');
       } finally {
         errorTexts.$testReset();
       }
     });
 
-    it(`${id(1, 19)} the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
+    test(`${id(1, 19)} the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
       errorTexts.use(
         new MapErrorTextSource({ pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' } }),
       );
@@ -422,51 +434,54 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
             metadata: { 'accept-language': 'pt-br' },
             timeoutMs: 5_000,
           });
-        expect(reply.ok).toBe(false);
-        return reply.ok ? undefined : grpcStatus.localeOf(reply.failure);
+        assert.equal(reply.ok, false);
+        return grpcStatus.localeOf(reply.failure);
       };
       try {
         // The default policy of leyyo/core keeps the language only.
-        expect(await localeOf()).toBe('pt');
+        assert.equal(await localeOf(), 'pt');
         // A locale package's policy (@leyyo/i18n-locale) keeps the region.
         languagePolicy.use({
           accept: (tag) => new Intl.Locale(tag).toString(),
           negotiate: (header) => new Intl.Locale(header).toString(),
           languageOf: (tag) => new Intl.Locale(tag).language,
         });
-        expect(await localeOf()).toBe('pt-BR');
+        assert.equal(await localeOf(), 'pt-BR');
       } finally {
         errorTexts.$testReset();
         languagePolicy.$testReset();
       }
     });
 
-    it(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {
+    test(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {
       const reply = await asl.run('test', () => {
         suiteTenant.set('tenantId', 't-8');
         return client.call('trace', {});
       });
-      expect(reply.metadata['baggage']).toBe('leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
-      expect(reply.metadata['suite-tenant']).toBe('t-8');
+      assert.equal(reply.metadata['baggage'], 'leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
+      assert.equal(reply.metadata['suite-tenant'], 't-8');
     });
 
-    it(`${id(1, 20)} a client or bidi stream whose source throws fails with that error, as it is`, async () => {
+    test(`${id(1, 20)} a client or bidi stream whose source throws fails with that error, as it is`, async () => {
       const thrown = new OrderLockedError({ orderId: 21, user: 'ada', lines: [] });
       async function* broken(): AsyncIterable<MessageInitShape<typeof LineSchema>> {
         yield* lines();
         throw thrown;
       }
-      await expect(client.callClientStream('sum', broken())).rejects.toBe(thrown);
+      await assert.rejects(client.callClientStream('sum', broken()), (e: unknown) => {
+        assert.equal(e, thrown);
+        return true;
+      });
       const echoed: unknown[] = [];
       const failed = await (async () => {
         for await (const line of client.callBidiStream('echo', broken())) {
           echoed.push(line);
         }
       })().catch((e: unknown) => e);
-      expect(failed).toBe(thrown);
+      assert.equal(failed, thrown);
     });
 
-    it(`${id(1, 21)} a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {
+    test(`${id(1, 21)} a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {
       const before = waits.length;
       const users: string[] = [];
       for await (const order of client.callServerStream('watch', { orderId: 66n, count: 0 })) {
@@ -475,15 +490,17 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
           break;
         }
       }
-      expect(users).toHaveLength(2);
-      await expect.poll(() => waits.slice(before)).toEqual([true]);
+      assert.equal(users.length, 2);
+      await vi.waitFor(() => {
+        testMatch.same(waits.slice(before), [true]);
+      });
       // The clean-up's error is past; an unhandled one would have failed the run by now.
       await new Promise((resolve) => setTimeout(resolve, 50));
       const order = await client.call('getOrder', { orderId: 7n });
-      expect(order.id).toBe(7n);
+      assert.equal(order.id, 7n);
     });
 
-    it(`${id(1, 22)} the baggage of a call is read only when its transport trusts the caller`, async () => {
+    test(`${id(1, 22)} the baggage of a call is read only when its transport trusts the caller`, async () => {
       const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
       const method = SuiteService.method.trace;
       const tenantOf = async (isBaggageTrusted: boolean | undefined): Promise<string> => {
@@ -500,11 +517,11 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       };
       // The server of the suite trusts its callers; a transport that does not (gRPC-Web on a
       // public HTTP server) says so for its calls.
-      expect(await tenantOf(undefined)).toBe('t-x');
-      expect(await tenantOf(false)).toBe('');
+      assert.equal(await tenantOf(undefined), 't-x');
+      assert.equal(await tenantOf(false), '');
     });
 
-    it(`${id(1, 23)} a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
+    test(`${id(1, 23)} a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
       const stream = client.callServerStream(
         'watch',
         { orderId: 1n, count: 0 },
@@ -514,12 +531,12 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       const startedAt = performance.now();
       const read = async (): Promise<void> => {
         for await (const order of stream) {
-          expect(order.id).toBe(1n);
+          assert.equal(order.id, 1n);
         }
       };
-      await expect(read()).rejects.toBeInstanceOf(GrpcClientTimeoutError);
+      await assert.rejects(read(), GrpcClientTimeoutError);
       // About 100 ms left of the 400 when the iteration starts; never a fresh 400.
-      expect(performance.now() - startedAt).toBeLessThan(250);
+      assert.ok(performance.now() - startedAt < 250);
     });
   });
   describe(`${id(2)} the health protocol, grpc.health.v1`, () => {
@@ -533,18 +550,18 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       grpcHealth.$testReset();
     });
 
-    it(`${id(2, 1)} the whole server, "", is SERVING while it runs`, async () => {
+    test(`${id(2, 1)} the whole server, "", is SERVING while it runs`, async () => {
       const reply = await health.call('check', { service: '' });
-      expect(reply.status).toBe(ServingStatus.SERVING);
+      assert.equal(reply.status, ServingStatus.SERVING);
     });
 
-    it(`${id(2, 2)} a mounted service is SERVING, the health service too`, async () => {
+    test(`${id(2, 2)} a mounted service is SERVING, the health service too`, async () => {
       const suite = await health.call('check', { service: 'leyyo.grpc.suite.SuiteService' });
       const own = await health.call('check', { service: 'grpc.health.v1.Health' });
-      expect([suite.status, own.status]).toEqual([ServingStatus.SERVING, ServingStatus.SERVING]);
+      testMatch.same([suite.status, own.status], [ServingStatus.SERVING, ServingStatus.SERVING]);
     });
 
-    it(`${id(2, 3)} a service the server does not serve is NOT_FOUND`, async () => {
+    test(`${id(2, 3)} a service the server does not serve is NOT_FOUND`, async () => {
       const method = Health.method.check;
       const reply = await provider
         .get(GrpcClientProvider)
@@ -553,17 +570,17 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
           metadata: {},
           timeoutMs: 5_000,
         });
-      expect(reply.ok).toBe(false);
-      expect(reply.ok ? 0 : reply.failure.code).toBe(5);
+      assert.equal(reply.ok, false);
+      assert.equal(reply.failure.code, 5);
     });
 
-    it(`${id(2, 4)} the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
+    test(`${id(2, 4)} the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
       const statuses: ServingStatus[] = [];
       for (const status of ['UP', 'DEGRADED', 'DOWN', new ServiceUnavailableError()]) {
         grpcHealth.use(report(status));
         statuses.push((await health.call('check', { service: '' })).status);
       }
-      expect(statuses).toEqual([
+      testMatch.same(statuses, [
         ServingStatus.SERVING,
         ServingStatus.SERVING,
         ServingStatus.NOT_SERVING,
@@ -571,7 +588,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       ]);
     });
 
-    it(`${id(2, 5)} Watch answers the status now, then each change, on the open stream`, async () => {
+    test(`${id(2, 5)} Watch answers the status now, then each change, on the open stream`, async () => {
       grpcHealth.$testReset(10);
       grpcHealth.use(report('UP'));
       const seen: ServingStatus[] = [];
@@ -583,12 +600,12 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
           break;
         }
       }
-      expect(seen).toEqual([ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
+      testMatch.same(seen, [ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
     });
 
-    it(`${id(2, 6)} Watch of an unknown service answers SERVICE_UNKNOWN`, async () => {
+    test(`${id(2, 6)} Watch of an unknown service answers SERVICE_UNKNOWN`, async () => {
       for await (const reply of health.callServerStream('watch', { service: 'nope.v1.Missing' })) {
-        expect(reply.status).toBe(ServingStatus.SERVICE_UNKNOWN);
+        assert.equal(reply.status, ServingStatus.SERVICE_UNKNOWN);
         break;
       }
     });

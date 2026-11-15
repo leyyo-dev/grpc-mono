@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { asl, provider, testResets, type ContextId } from '@leyyo/core';
 import {
   GrpcClient,
@@ -67,7 +69,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   const suite = index + 1;
 
   describe(`[12.${String(suite)}] a bidi handler per request on ${tech}`, () => {
-    it(`[12.${String(suite)}.1] each request runs in its own fork of the call; its answers go out in order`, async () => {
+    test(`[12.${String(suite)}.1] each request runs in its own fork of the call; its answers go out in order`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [EachGrpc] });
@@ -81,20 +83,21 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       for await (const line of suiteClient.callBidiStream('echo', lines())) {
         answers.push(`${line.sku}${String(line.quantity)}`);
       }
-      expect(answers).toEqual(['A4', 'B4']);
-      expect(seen).toHaveLength(3);
+      testMatch.same(answers, ['A4', 'B4']);
+      assert.equal(seen.length, 3);
       // Three contexts of their own, all forks of the one context of the call.
-      expect(new Set(seen.map((s) => s.context)).size).toBe(3);
-      expect(new Set(seen.map((s) => s.parent)).size).toBe(1);
+      assert.equal(new Set(seen.map((s) => s.context)).size, 3);
+      assert.equal(new Set(seen.map((s) => s.parent)).size, 1);
     });
   });
 }
 
 describe('[12.3] each only on bidi', () => {
-  it('[12.3.1] each on another kind of method is a developer error', () => {
+  test('[12.3.1] each on another kind of method is a developer error', () => {
     GrpcJsServerProvider.create().grpc({ port: 0 }).attach();
-    expect(() => grpcServer.mount({ controllers: [WrongGrpc] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.grpc.each-not-bidi' }),
+    assert.throws(
+      () => grpcServer.mount({ controllers: [WrongGrpc] }),
+      testMatch.error({ code: 'leyyo.grpc.each-not-bidi' }),
     );
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { BadRequestError, Field, Fqn, Input, Output, provider, testResets } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   GrpcApi,
   GrpcClient,
@@ -85,7 +86,7 @@ afterEach(async () => {
 });
 
 describe('[14.1] a contract bound to the service of another .proto', () => {
-  it('[14.1.1] calls a proto-first server with DTO data: enums, lists, maps, oneofs, int64', async () => {
+  test('[14.1.1] calls a proto-first server with DTO data: enums, lists, maps, oneofs, int64', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
     grpcServer.mount();
@@ -96,7 +97,7 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
       .attach()
       .asContract(SuiteApi);
     const order = await suite.getOrder(Object.assign(new GetOrderRequestDto(), { orderId: 7 }));
-    expect(order).toMatchObject({
+    testMatch.like(order, {
       id: 7,
       status: 'open',
       lines: [{ sku: 'a', quantity: 2 }],
@@ -105,24 +106,28 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
       total: 12.5,
       related: [1, 2 ** 40],
     });
-    expect(order.card).toBeUndefined();
-    expect(order.signature).toEqual(new Uint8Array([1, 2, 255]));
+    assert.equal(order.card, undefined);
+    testMatch.same(order.signature, new Uint8Array([1, 2, 255]));
     // The service is the generated one, as it is: the wire is the other side's.
-    expect(grpcContract.viewOf(SuiteApi).service).toBe(SuiteService);
+    assert.equal(grpcContract.viewOf(SuiteApi).service, SuiteService);
   });
 
-  it('[14.1.2] has no .proto of its own; its name must be the service', () => {
-    expect(() => grpcContract.files(SuiteApi)).toThrow(
-      expect.objectContaining({ code: 'leyyo.grpc.contract.bound' }),
+  test('[14.1.2] has no .proto of its own; its name must be the service', () => {
+    assert.throws(
+      () => grpcContract.files(SuiteApi),
+      testMatch.error({ code: 'leyyo.grpc.contract.bound' }),
     );
-    expect(() => {
-      @GrpcApi('leyyo.grpc.suite.OtherService', { service: SuiteService })
-      class WrongApi {}
-      return WrongApi;
-    }).toThrow(expect.objectContaining({ code: 'leyyo.grpc.contract.other-service' }));
+    assert.throws(
+      () => {
+        @GrpcApi('leyyo.grpc.suite.OtherService', { service: SuiteService })
+        class WrongApi {}
+        return WrongApi;
+      },
+      testMatch.error({ code: 'leyyo.grpc.contract.other-service' }),
+    );
   });
 
-  it('[14.1.3] a controller serves the service of another .proto with DTOs; its rules still hold', async () => {
+  test('[14.1.3] a controller serves the service of another .proto with DTOs; its rules still hold', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
     grpcServer.mount({ controllers: [CheckedGrpc] });
@@ -135,12 +140,12 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
     const placed = await checked.place(
       Object.assign(new PlaceRequestDto(), { sku: 'abc', quantity: 3, email: 'a@b.co' }),
     );
-    expect(placed.sku).toBe('abcx3');
+    assert.equal(placed.sku, 'abcx3');
     const broken = await testTool.rejectionOf(
       checked.place(
         Object.assign(new PlaceRequestDto(), { sku: 'x', quantity: 3, email: 'a@b.co' }),
       ),
     );
-    expect(broken).toBeInstanceOf(BadRequestError);
+    assert.ok(broken instanceof BadRequestError);
   });
 });

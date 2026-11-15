@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   asl,
@@ -8,7 +9,7 @@ import {
   type ProviderFactory,
   ServiceUnavailableError,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
   GrpcClientNetworkError,
@@ -131,7 +132,7 @@ async function* broken(error: unknown): AsyncIterable<{ sku: string; quantity: n
 }
 
 describe('[16.1] the errors and the limits of a call', () => {
-  it('[16.1.1] an answered error is kept only when it fits the status, with the duration', async () => {
+  test('[16.1.1] an answered error is kept only when it fits the status, with the duration', async () => {
     const client = attached();
     const failedWith = async (name: string, status: number): Promise<unknown> => {
       channel.reply = {
@@ -141,21 +142,21 @@ describe('[16.1] the errors and the limits of a call', () => {
       return testTool.rejectionOf(client.call('getOrder', { orderId: 1n }));
     };
     const fitting = await failedWith('ServiceUnavailableError', 503);
-    expect(fitting).toBeInstanceOf(ServiceUnavailableError);
-    expect((fitting as ServiceUnavailableError).params).toMatchObject({ id: 7 });
-    expect((fitting as ServiceUnavailableError).params['durationMs']).toBeTypeOf('number');
+    assert.ok(fitting instanceof ServiceUnavailableError);
+    testMatch.like(fitting.params, { id: 7 });
+    assert.equal(typeof fitting.params['durationMs'], 'number');
     // A class unknown here: the status says what it is, never a status-less error.
     const unknown = await failedWith('RemoteOnlyError', 503);
-    expect(unknown).toBeInstanceOf(ServiceUnavailableError);
-    expect(unknown).not.toBeInstanceOf(GrpcClientNetworkError);
+    assert.ok(unknown instanceof ServiceUnavailableError);
+    assert.ok(!(unknown instanceof GrpcClientNetworkError));
     // A known class that does not fit the status is not taken.
     const other = await failedWith('NotFoundError', 503);
-    expect(other).toBeInstanceOf(ServiceUnavailableError);
-    expect(other).not.toBeInstanceOf(NotFoundError);
-    expect(await failedWith('NotFoundError', 404)).toBeInstanceOf(NotFoundError);
+    assert.ok(other instanceof ServiceUnavailableError);
+    assert.ok(!(other instanceof NotFoundError));
+    assert.ok((await failedWith('NotFoundError', 404)) instanceof NotFoundError);
   });
 
-  it('[16.1.2] a call made in a handler ends with the inbound call: its deadline and its cancel', async () => {
+  test('[16.1.2] a call made in a handler ends with the inbound call: its deadline and its cancel', async () => {
     const client = attached();
     const inbound = new AbortController();
     await asl.run('test', async () => {
@@ -164,29 +165,32 @@ describe('[16.1] the errors and the limits of a call', () => {
       await client.call('getOrder', { orderId: 1n }, { timeoutMs: 100 });
     });
     const [first, second] = channel.requests.slice(-2);
-    expect(first?.timeoutMs).toBeLessThanOrEqual(300);
-    expect(first?.timeoutMs).toBeGreaterThan(0);
-    expect(second?.timeoutMs).toBe(100);
-    expect(first?.signal?.aborted).toBe(false);
+    assert.ok((first?.timeoutMs ?? NaN) <= 300);
+    assert.ok((first?.timeoutMs ?? NaN) > 0);
+    assert.equal(second?.timeoutMs, 100);
+    assert.equal(first?.signal?.aborted, false);
     inbound.abort();
-    expect(first?.signal?.aborted).toBe(true);
+    assert.equal(first.signal.aborted, true);
     // Outside a handler the call keeps its own timeout.
     await client.call('getOrder', { orderId: 1n });
-    expect(channel.requests.at(-1)?.timeoutMs).toBe(5_000);
-    expect(channel.requests.at(-1)?.signal).toBeUndefined();
+    assert.equal(channel.requests.at(-1)?.timeoutMs, 5_000);
+    assert.equal(channel.requests.at(-1)?.signal, undefined);
   });
 
-  it('[16.1.3] a client or bidi stream whose source throws fails with that error, as it is', async () => {
+  test('[16.1.3] a client or bidi stream whose source throws fails with that error, as it is', async () => {
     const client = attached();
     const thrown = new ConflictError({ reason: 'source' });
-    await expect(client.callClientStream('sum', broken(thrown))).rejects.toBe(thrown);
+    await assert.rejects(client.callClientStream('sum', broken(thrown)), (e: unknown) => {
+      assert.equal(e, thrown);
+      return true;
+    });
     const seen: unknown[] = [];
     const failed = await testTool.rejectionOf(async () => {
       for await (const line of client.callBidiStream('echo', broken(thrown))) {
         seen.push(line);
       }
     });
-    expect(failed).toBe(thrown);
-    expect(seen).toHaveLength(2);
+    assert.equal(failed, thrown);
+    assert.equal(seen.length, 2);
   });
 });

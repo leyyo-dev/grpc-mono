@@ -1,5 +1,6 @@
 import { connect } from 'node:http2';
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { DeveloperError, ServiceUnavailableError } from '@leyyo/core';
 import { GrpcClient } from '@leyyo/grpc';
 import { grpcSuite, SuiteService } from '@leyyo/grpc/testing';
@@ -31,18 +32,18 @@ class IdleServer extends ConnectServerProvider {
 }
 
 describe('[5.3] the HTTP/2 server of Connect', () => {
-  it('[5.3.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
+  test('[5.3.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
     const server = new ListeningServer();
     await server.listen();
     // Without a listener, emitting 'error' throws: an uncaught exception that ends the process.
-    expect(() => server.native.emit('error', new ServiceUnavailableError())).not.toThrow();
+    assert.doesNotThrow(() => server.native.emit('error', new ServiceUnavailableError()));
     await server.close();
   });
 
-  it('[5.3.2] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
-    expect(new IdleServer().idleTimeoutMs).toBe(300_000);
-    expect(new IdleServer().isBaggageTrusted).toBe(false);
-    expect(() => new IdleServer(-1)).toThrow(DeveloperError);
+  test('[5.3.2] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
+    assert.equal(new IdleServer().idleTimeoutMs, 300_000);
+    assert.equal(new IdleServer().isBaggageTrusted, false);
+    assert.throws(() => new IdleServer(-1), DeveloperError);
     const server = new IdleServer(100);
     const { port } = await server.listen();
     const session = connect(`http://127.0.0.1:${String(port)}`);
@@ -61,6 +62,6 @@ describe('[5.3] the HTTP/2 server of Connect', () => {
     ]);
     session.destroy();
     await server.close();
-    expect(closed).toBe(true);
+    assert.equal(closed, true);
   });
 });

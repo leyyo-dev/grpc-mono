@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { defineLiteral, Field, Input, Output, provider, registry, testResets } from '@leyyo/core';
 import {
   GrpcApi,
@@ -48,7 +49,7 @@ class OrderDto {
 
 // The DTOs are named by FQN in the field types above.
 import { setFqn } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { vitestKit } from '@leyyo/test/vitest';
 setFqn(LineDto, 'test.grpc.contract.LineDto');
 
@@ -147,14 +148,14 @@ function bufLint(dir: string): string {
 }
 
 describe('[10.1] the .proto of a contract', () => {
-  it('[10.1.1] maps every field type, keeps the given numbers and compiles with buf', () => {
+  test('[10.1.1] maps every field type, keeps the given numbers and compiles with buf', () => {
     const files = grpcContract.files(OrderApi, numbers);
-    expect(files.protoPath).toBe('shop/v1/order_service.proto');
-    expect(files.numbersPath).toBe('order-service.numbers.ts');
-    expect(files.proto).toContain('package shop.v1;');
-    expect(files.proto).toContain('import "google/protobuf/timestamp.proto";');
-    expect(files.proto).toContain('rpc GetOrder(OrderIdDto) returns (OrderDto);');
-    expect(files.proto).toContain('rpc WatchLines(OrderIdDto) returns (stream LineDto);');
+    assert.equal(files.protoPath, 'shop/v1/order_service.proto');
+    assert.equal(files.numbersPath, 'order-service.numbers.ts');
+    assert.ok(files.proto.includes('package shop.v1;'));
+    assert.ok(files.proto.includes('import "google/protobuf/timestamp.proto";'));
+    assert.ok(files.proto.includes('rpc GetOrder(OrderIdDto) returns (OrderDto);'));
+    assert.ok(files.proto.includes('rpc WatchLines(OrderIdDto) returns (stream LineDto);'));
     for (const line of [
       'int64 id = 1;',
       'string title = 2;',
@@ -170,7 +171,7 @@ describe('[10.1] the .proto of a contract', () => {
       'ORDER_STATE_UNSPECIFIED = 0;',
       'ORDER_STATE_PAID = 2;',
     ]) {
-      expect(files.proto).toContain(line);
+      assert.ok(files.proto.includes(line));
     }
     // buf compiles it, so other languages can generate from it.
     const dir = vitestKit.tempFolder({
@@ -181,10 +182,10 @@ describe('[10.1] the .proto of a contract', () => {
     }).path;
     execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
     // buf lists what it found on stdout; nothing is found.
-    expect(bufLint(dir)).toBe('');
+    assert.equal(bufLint(dir), '');
   }, 60_000);
 
-  it('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
+  test('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
     const changed: ProtoNumbers = {
       ...numbers,
       messages: {
@@ -193,13 +194,14 @@ describe('[10.1] the .proto of a contract', () => {
       },
     };
     const files = grpcContract.files(OrderApi, changed);
-    expect(files.proto).toContain('reserved 3, 4;');
-    expect(files.numbers).toMatch(
+    assert.ok(files.proto.includes('reserved 3, 4;'));
+    assert.match(
+      files.numbers,
       /"LineDto": \{\s*"numbers": \{[^}]*\},\s*"reserved": \[\s*3,\s*4\s*\]/,
     );
-    expect(files.numbers).not.toContain('oldField');
+    assert.ok(!files.numbers.includes('oldField'));
     const fresh = grpcContract.files(OrderApi, undefined);
-    expect(fresh.numbers).toContain('export const orderServiceNumbers: ProtoNumbers =');
+    assert.ok(fresh.numbers.includes('export const orderServiceNumbers: ProtoNumbers ='));
   });
 });
 
@@ -244,17 +246,17 @@ class StockApi {
 }
 
 describe('[10.4] comments of a contract', () => {
-  it('[10.4.1] the doc decorators become the comments, which buf lint asks for', () => {
+  test('[10.4.1] the doc decorators become the comments, which buf lint asks for', () => {
     const files = grpcContract.files(StockApi);
-    expect(files.proto).toContain('// The stock of the shop.\nservice StockService {');
-    expect(files.proto).toContain('  // How many of an item are left.\n  rpc GetStock(');
-    expect(files.proto).toContain('  // How many are left.\n  int64 left = 2;');
+    assert.ok(files.proto.includes('// The stock of the shop.\nservice StockService {'));
+    assert.ok(files.proto.includes('  // How many of an item are left.\n  rpc GetStock('));
+    assert.ok(files.proto.includes('  // How many are left.\n  int64 left = 2;'));
     const dir = vitestKit.tempFolder({
       [files.protoPath]: files.proto,
       'buf.yaml':
         'version: v2\nlint:\n  use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC, COMMENT_MESSAGE, COMMENT_ENUM]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
     }).path;
-    expect(bufLint(dir)).toBe('');
+    assert.equal(bufLint(dir), '');
   }, 60_000);
 });
 
@@ -275,7 +277,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   const suite = index + 2;
 
   describe(`[10.${String(suite)}] a contract served by ${tech}`, () => {
-    it(`[10.${String(suite)}.1] the handler takes and gives DTOs; a client of its service gets DTO data`, async () => {
+    test(`[10.${String(suite)}.1] the handler takes and gives DTOs; a client of its service gets DTO data`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -291,22 +293,22 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         string,
         unknown
       >;
-      expect(order['id']).toBe(7);
-      expect(order['title']).toBe('desk');
-      expect(order['bigTotal']).toBe(9007199254740993n);
-      expect(order['state']).toBe('paid');
-      expect(order['priority']).toBe('high');
-      expect(order['createdAt']).toEqual(CREATED);
-      expect(order['stock']).toEqual({ 'a-1': 7 });
-      expect(order['note']).toBeUndefined();
+      assert.equal(order['id'], 7);
+      assert.equal(order['title'], 'desk');
+      assert.equal(order['bigTotal'], 9007199254740993n);
+      assert.equal(order['state'], 'paid');
+      assert.equal(order['priority'], 'high');
+      testMatch.same(order['createdAt'], CREATED);
+      testMatch.same(order['stock'], { 'a-1': 7 });
+      assert.equal(order['note'], undefined);
       const lines: unknown[] = [];
       for await (const line of orders.callServerStream('watchLines', { orderId: 3 })) {
         lines.push((line as unknown as { quantity: number }).quantity);
       }
-      expect(lines).toEqual([1, 2]);
+      testMatch.same(lines, [1, 2]);
     });
 
-    it(`[10.${String(suite)}.2] a client of the contract sends and gets DTO data`, async () => {
+    test(`[10.${String(suite)}.2] a client of the contract sends and gets DTO data`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -318,7 +320,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         .attach()
         .asContract(OrderApi);
       const order = await orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 9 }));
-      expect(order).toMatchObject({
+      testMatch.like(order, {
         id: 9,
         title: 'desk',
         isPaid: true,
@@ -327,22 +329,22 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         priority: 'high',
         stock: { 'a-1': 7 },
       });
-      expect(order.createdAt).toEqual(CREATED);
-      expect(order.lines).toEqual([{ sku: 'a-1', quantity: 2 }]);
+      testMatch.same(order.createdAt, CREATED);
+      testMatch.same(order.lines, [{ sku: 'a-1', quantity: 2 }]);
       const quantities: number[] = [];
       for await (const line of orders.watchLines(Object.assign(new OrderIdDto(), { orderId: 4 }))) {
         quantities.push(line.quantity);
       }
-      expect(quantities).toEqual([1, 2]);
+      testMatch.same(quantities, [1, 2]);
     });
   });
 }
 
 describe('[10.5] dates of a contract', () => {
-  it('[10.5.1] a date before 1970 keeps its nanos positive; one that is no date is an input error', () => {
+  test('[10.5.1] a date before 1970 keeps its nanos positive; one that is no date is an input error', () => {
     const view = grpcContract.viewOf(OrderApi);
     const schema = view.service.method['getOrder']?.output;
-    expect(schema).toBeDefined();
+    assert.notEqual(schema, undefined);
     if (schema === undefined) {
       return;
     }
@@ -353,21 +355,18 @@ describe('[10.5] dates of a contract', () => {
         }
       ).createdAt;
     const before = new Date('1969-12-31T23:59:59.250Z');
-    expect(at(before.toISOString())).toEqual(
-      expect.objectContaining({ seconds: -1n, nanos: 250_000_000 }),
-    );
-    expect(
+    testMatch.like(at(before.toISOString()), { seconds: -1n, nanos: 250_000_000 });
+    testMatch.same(
       view.toPlain(view.fromPlain(schema, { createdAt: before.toISOString() }))['createdAt'],
-    ).toEqual(before);
-    expect(at(CREATED.toISOString())).toEqual(
-      expect.objectContaining({
-        seconds: BigInt(Math.floor(CREATED.getTime() / 1000)),
-        nanos: 250_000_000,
-      }),
+      before,
     );
-    expect(() => at('not a date')).toThrow(TimestampInvalidError);
+    testMatch.like(at(CREATED.toISOString()), {
+      seconds: BigInt(Math.floor(CREATED.getTime() / 1000)),
+      nanos: 250_000_000,
+    });
+    assert.throws(() => at('not a date'), TimestampInvalidError);
     const error = testTool.errorOf(() => at('not a date'));
-    expect((error as TimestampInvalidError).params).toMatchObject({
+    testMatch.like((error as TimestampInvalidError).params, {
       field: 'createdAt',
       message: 'shop.v1.OrderDto',
     });
@@ -375,26 +374,26 @@ describe('[10.5] dates of a contract', () => {
 });
 
 describe('[10.6] the server after a close', () => {
-  it('[10.6.1] close forgets the handlers and the routes, so a mount starts anew', async () => {
+  test('[10.6.1] close forgets the handlers and the routes, so a mount starts anew', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().attach();
     grpcServer.mount({ controllers: [OrderGrpc] });
     await grpcServer.listen();
-    expect(grpcServer.routes).toHaveLength(1);
+    assert.equal(grpcServer.routes.length, 1);
     await grpcServer.close();
-    expect(grpcServer.routes).toHaveLength(0);
-    expect(grpcServer.paths).toEqual([]);
+    assert.equal(grpcServer.routes.length, 0);
+    testMatch.same(grpcServer.paths, []);
     provider.$testClear('grpc-server');
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     grpcServer.mount({ controllers: [OrderGrpc] });
     const address = await grpcServer.listen();
-    expect(grpcServer.routes).toHaveLength(1);
+    assert.equal(grpcServer.routes.length, 1);
     const orders = GrpcClient.create('orders-again')
       .contract(OrderApi)
       .target(`127.0.0.1:${String(address?.port)}`)
       .options({ timeoutMs: 5_000 })
       .attach()
       .asContract(OrderApi);
-    expect((await orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 5 }))).id).toBe(5);
+    assert.equal((await orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 5 }))).id, 5);
   });
 });

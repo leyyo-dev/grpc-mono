@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { provider, testResets } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
@@ -56,7 +57,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   const suite = index + 1;
 
   describe.skipIf(certs === undefined)(`[8.${String(suite)}] TLS of ${tech}`, () => {
-    it(`[8.${String(suite)}.1] a call over TLS checks the server against the given CA`, async () => {
+    test(`[8.${String(suite)}.1] a call over TLS checks the server against the given CA`, async () => {
       if (certs === undefined) return;
       const suiteClient = await start(
         server,
@@ -65,10 +66,10 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         { ca: certs.ca },
       );
       const order = await suiteClient.call('getOrder', { orderId: 7n });
-      expect(order.id).toBe(7n);
+      assert.equal(order.id, 7n);
     });
 
-    it(`[8.${String(suite)}.2] a server it cannot trust fails the call`, async () => {
+    test(`[8.${String(suite)}.2] a server it cannot trust fails the call`, async () => {
       if (certs === undefined) return;
       const suiteClient = await start(
         server,
@@ -76,10 +77,10 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         { cert: certs.serverCert, key: certs.serverKey },
         true,
       );
-      await expect(suiteClient.call('getOrder', { orderId: 7n })).rejects.toThrow();
+      await assert.rejects(suiteClient.call('getOrder', { orderId: 7n }));
     });
 
-    it(`[8.${String(suite)}.3] mutual TLS: the client shows its certificate, one without it fails`, async () => {
+    test(`[8.${String(suite)}.3] mutual TLS: the client shows its certificate, one without it fails`, async () => {
       if (certs === undefined) return;
       const mutual: GrpcTls = {
         cert: certs.serverCert,
@@ -92,39 +93,42 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
         cert: certs.clientCert,
         key: certs.clientKey,
       });
-      expect((await withCert.call('getOrder', { orderId: 8n })).id).toBe(8n);
+      assert.equal((await withCert.call('getOrder', { orderId: 8n })).id, 8n);
       await grpcServer.close();
       await testResets.$testRun();
       provider.$testClear('grpc-server');
       provider.$testClear('grpc-client');
       const without = await start(server, client, mutual, { ca: certs.ca });
-      await expect(without.call('getOrder', { orderId: 8n })).rejects.toThrow();
+      await assert.rejects(without.call('getOrder', { orderId: 8n }));
     });
   });
 }
 
 describe('[8.3] TLS options', () => {
-  it('[8.3.1] wrong options are developer errors', () => {
-    expect(
+  test('[8.3.1] wrong options are developer errors', () => {
+    assert.equal(
       testTool.codeOf(() =>
         GrpcJsServerProvider.create()
           .grpc({ tls: { ca: 'x' } })
           .attach(),
       ),
-    ).toBe('leyyo.grpc.invalid-tls');
-    expect(
+      'leyyo.grpc.invalid-tls',
+    );
+    assert.equal(
       testTool.codeOf(() =>
         GrpcClient.create('bad')
           .service(SuiteService)
           .options({ tls: { cert: 'only-cert' } }),
       ),
-    ).toBe('leyyo.grpc.invalid-tls');
-    expect(
+      'leyyo.grpc.invalid-tls',
+    );
+    assert.equal(
       testTool.codeOf(() =>
         GrpcClient.create('bad2')
           .service(SuiteService)
           .options({ tls: { isClientCertRequired: true } }),
       ),
-    ).toBe('leyyo.grpc.invalid-tls');
+      'leyyo.grpc.invalid-tls',
+    );
   });
 });

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   config,
   logger,
@@ -7,12 +8,11 @@ import {
   provider,
   testResets,
   type ConfigSource,
-  type DeveloperError,
   type LogFormat,
   type LogLine,
   type LogWriterOptions,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { GrpcClient, GrpcClientTimeoutError, grpcServer } from '@leyyo/grpc';
 // The suite's controller of SuiteService joins every server this file starts.
 import { SuiteService } from '@leyyo/grpc/testing';
@@ -49,7 +49,7 @@ afterEach(async () => {
 });
 
 describe('[13.1] duration thresholds of a client', () => {
-  it('[13.1.1] a slow call is logged by its kind; a failed one carries its duration', async () => {
+  test('[13.1.1] a slow call is logged by its kind; a failed one carries its duration', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({ sources: [source({ LOG_FORMAT: 'json' })] });
@@ -77,23 +77,23 @@ describe('[13.1] duration thresholds of a client', () => {
       )
       .filter((l) => l.message === 'a grpc call was slow')
       .map((l) => [l.level, l.fields.durationKind]);
-    expect(slow).toEqual([
+    testMatch.same(slow, [
       ['warn', 'warn'],
       ['error', 'error'],
     ]);
     const timedOut = await testTool.rejectionOf(suite.call('wait', { ms: 500 }, { timeoutMs: 30 }));
-    expect(timedOut).toBeInstanceOf(GrpcClientTimeoutError);
-    expect((timedOut as GrpcClientTimeoutError).params['durationKind']).toBe('warn');
-    expect(typeof (timedOut as GrpcClientTimeoutError).params['durationMs']).toBe('number');
+    assert.ok(timedOut instanceof GrpcClientTimeoutError);
+    assert.equal(timedOut.params['durationKind'], 'warn');
+    assert.equal(typeof timedOut.params['durationMs'], 'number');
   });
 
-  it('[13.1.2] a threshold that is not a positive whole number is a developer error', () => {
-    expect(() =>
-      ConnectClientProvider.create()
-        .client({ durationThreshold: { warnMs: 0 } })
-        .attach(),
-    ).toThrow(
-      expect.objectContaining({ code: 'leyyo.grpc.client.invalid-options' }) as DeveloperError,
+  test('[13.1.2] a threshold that is not a positive whole number is a developer error', () => {
+    assert.throws(
+      () =>
+        ConnectClientProvider.create()
+          .client({ durationThreshold: { warnMs: 0 } })
+          .attach(),
+      testMatch.error({ code: 'leyyo.grpc.client.invalid-options' }),
     );
   });
 });
