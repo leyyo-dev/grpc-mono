@@ -62,14 +62,15 @@ describe('[13.1] duration thresholds of a client', () => {
     const suite = GrpcClient.create('suite')
       .service(SuiteService)
       .target(`127.0.0.1:${String(address?.port)}`)
-      .options({ durationThreshold: { warnMs: 30, errorMs: 60 } })
+      .options({ durationThreshold: { warnMs: 50, errorMs: 400 } })
       .attach();
-    // The first call opens the connection: slow, so it is not graded here.
+    // The first call opens the connection: slow, so it is not graded here. The margins are wide
+    // (50 / 400 ms against calls of 100 / 450 ms), so a busy machine does not move a call's kind.
     await suite.call('wait', { ms: 1 }, { durationThreshold: { warnMs: 10_000 } });
-    await suite.call('wait', { ms: 40 });
-    await suite.call('wait', { ms: 80 });
+    await suite.call('wait', { ms: 100 });
+    await suite.call('wait', { ms: 450 });
     // The call's own thresholds win over the client's.
-    await suite.call('wait', { ms: 40 }, { durationThreshold: { warnMs: 1_000 } });
+    await suite.call('wait', { ms: 100 }, { durationThreshold: { warnMs: 1_000 } });
     const slow = out
       .map(
         (l) =>
@@ -81,7 +82,9 @@ describe('[13.1] duration thresholds of a client', () => {
       ['warn', 'warn'],
       ['error', 'error'],
     ]);
-    const timedOut = await testTool.rejectionOf(suite.call('wait', { ms: 500 }, { timeoutMs: 30 }));
+    const timedOut = await testTool.rejectionOf(
+      suite.call('wait', { ms: 1_000 }, { timeoutMs: 100 }),
+    );
     assert.ok(timedOut instanceof GrpcClientTimeoutError);
     assert.equal(timedOut.params['durationKind'], 'warn');
     assert.equal(typeof timedOut.params['durationMs'], 'number');
