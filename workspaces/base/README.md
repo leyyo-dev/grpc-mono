@@ -217,7 +217,8 @@ Extensions (proto2) are not reflected.
 ## Baggage of the callers
 
 The client sends the context fields marked `propagate` in the W3C `baggage` metadata. The server
-reads them into the call only with `.grpc({ isBaggageTrusted: true })`; it is off by default, so
+reads them into the call only with `.grpc({ isBaggageTrusted: true })` or, when the setup leaves it
+out, `GRPC_SERVER_IS_BAGGAGE_TRUSTED=true` (`GrpcServerConfig`); it is off by default, so
 a caller cannot set the tenant, the flags or the locale of a call. Turn it on for an internal
 server whose callers are other services of the cluster. The trace context (`traceparent`) is
 read either way. gRPC-Web on the HTTP server (`@leyyo/grpc-web`) follows the HTTP server's

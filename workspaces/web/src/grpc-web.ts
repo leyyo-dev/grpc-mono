@@ -1,30 +1,13 @@
-import {
-  Config,
-  config,
-  Field,
-  Injectable,
-  OnBootstrap,
-  provider,
-  setupError,
-  testResets,
-} from '@leyyo/core';
+import { config, Injectable, OnBootstrap, provider, setupError, testResets } from '@leyyo/core';
 import { GrpcServerProvider, grpcServer, type GrpcServiceRoute } from '@leyyo/grpc';
 import { connectServices } from '@leyyo/grpc-connect';
 import { HttpServerProvider, httpServer, type HttpReply, type HttpRequest } from '@leyyo/server';
 import { createConnectRouter, createContextValues } from '@connectrpc/connect';
 import type { UniversalHandler, UniversalServerResponse } from '@connectrpc/connect/protocol';
+import { GrpcWebConfig } from './config/grpc-web.config.ts';
 
 /** The largest message read or written without a gRPC server provider: 4 MiB, gRPC's default. */
 const DEFAULT_MAX_BYTES = 4_194_304;
-
-/**
- * `GRPC_WEB_PATH`: the path below the context path that the gRPC-Web calls go to (`grpc-web`),
- * so a browser calls `/{basic-name}/grpc-web/orders.v1.OrderService/GetOrder`.
- */
-@Config('leyyo.grpc.GrpcWebConfig', { prefix: 'GRPC_WEB' })
-export class GrpcWebConfig {
-  @Field('text') path = 'grpc-web';
-}
 
 /**
  * Serves the gRPC services of `@leyyo/grpc` as gRPC-Web on the port of the HTTP server.

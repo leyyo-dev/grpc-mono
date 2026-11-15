@@ -1,4 +1,5 @@
-import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { GrpcServerConfig } from '../config/grpc-server.config.ts';
 import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import type { GrpcFailure } from '../wire/status.ts';
@@ -83,7 +84,8 @@ export interface GrpcServerOptions {
    * Whether the context fields of a call's W3C `baggage` metadata are taken into its context
    * (`propagation.fromHeaders`); `false` by default, so a caller cannot set the tenant, the flags
    * or the locale of a call. Turn it on for an internal server whose callers are other services
-   * of the cluster. The trace context (`traceparent`) is read either way.
+   * of the cluster. Left out, `GRPC_SERVER_IS_BAGGAGE_TRUSTED` decides. The trace context
+   * (`traceparent`) is read either way.
    */
   readonly isBaggageTrusted?: boolean;
 }
@@ -139,8 +141,7 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly tls: GrpcTls | undefined;
   /** Whether the server answers the reflection protocol. */
   readonly reflection: boolean;
-  /** Whether the server reads the `baggage` metadata of its callers into their calls. */
-  readonly isBaggageTrusted: boolean;
+  private readonly _isBaggageTrusted: boolean | undefined;
 
   /**
    * Takes the technology, the name and the options every gRPC server shares.
@@ -170,7 +171,17 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
     }
     this.tls = options.tls;
     this.reflection = options.reflection ?? false;
-    this.isBaggageTrusted = options.isBaggageTrusted ?? false;
+    this._isBaggageTrusted = options.isBaggageTrusted;
+  }
+
+  /**
+   * Whether the server reads the `baggage` metadata of its callers into their calls:
+   * `isBaggageTrusted` of the setup, else `GRPC_SERVER_IS_BAGGAGE_TRUSTED`, else off.
+   */
+  get isBaggageTrusted(): boolean {
+    return (
+      this._isBaggageTrusted ?? (config.isLoaded && config.get(GrpcServerConfig).isBaggageTrusted)
+    );
   }
 
   /** Serves a service; called for every service before `listen`. */

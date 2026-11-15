@@ -53,6 +53,7 @@ export {
 } from './gen/grpc/reflection/v1/reflection_pb.ts';
 
 // The metrics of the server, measured once @leyyo/app-infra is loaded.
+export { GrpcServerConfig } from './config/grpc-server.config.ts';
 export { grpcMetrics, type GrpcMetrics, type MetricFactory } from './metrics.ts';
 
 // The clients: the grpc-client area, its providers' base, the clients of target services.

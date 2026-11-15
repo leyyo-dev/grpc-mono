@@ -1,8 +1,8 @@
 import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { create, type Message } from '@bufbuild/protobuf';
-import { provider, ServiceUnavailableError } from '@leyyo/core';
+import { config, provider, ServiceUnavailableError } from '@leyyo/core';
 import {
   GrpcClient,
   GrpcClientProvider,
@@ -235,5 +235,23 @@ describe('[2.4] a route that fails under grpc-js', () => {
     assert.equal(stream.failure?.code, 4);
     assert.ok(performance.now() - startedAt < 250);
     await close();
+  });
+});
+
+describe('[2.5] the baggage trust of a grpc-js server', () => {
+  test('[2.5.1] GRPC_SERVER_IS_BAGGAGE_TRUSTED decides when the setup leaves it out', () => {
+    provider.$testClear('grpc-server');
+    try {
+      const plain = GrpcJsServerProvider.create().grpc({ port: 0 }).attach();
+      assert.equal(plain.isBaggageTrusted, false);
+      config.load({ sources: [testTool.source({ GRPC_SERVER_IS_BAGGAGE_TRUSTED: 'true' })] });
+      assert.equal(plain.isBaggageTrusted, true);
+      provider.$testClear('grpc-server');
+      const own = GrpcJsServerProvider.create().grpc({ port: 0, isBaggageTrusted: false }).attach();
+      assert.equal(own.isBaggageTrusted, false);
+    } finally {
+      config.$testReset();
+      provider.$testClear('grpc-server');
+    }
   });
 });
