@@ -5,6 +5,7 @@ import { FQN } from '../fqn.ts';
  * What a gRPC call knows about itself, named after the OpenTelemetry semantic conventions
  * (`rpc.service`, `rpc.method`). Written once when the call starts; `status` when it ends. None
  * is propagated.
+ * @see OpenTelemetry Semantic Conventions
  */
 export interface GrpcCallFields {
   /** The full name of the service, e.g. `orders.v1.OrderService`. */

@@ -1,7 +1,10 @@
 import type { ProtoFileModel, ProtoFieldModel, ProtoType } from './proto-builder.ts';
 import type { ProtoNumbers } from './proto-numbers.ts';
 
-/** Writes the files of a code-first contract: its `.proto` and its numbers. */
+/**
+ * Writes the files of a code-first contract: its `.proto` and its numbers.
+ * @see Protocol Buffers (proto3)
+ */
 export interface ProtoPrinter {
   /** The `.proto` text of the model. */
   proto(model: ProtoFileModel, contract: string): string;

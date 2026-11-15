@@ -72,7 +72,10 @@ const CODE_TO_STATUS: Readonly<Record<number, number>> = {
   16: 401, // UNAUTHENTICATED
 };
 
-/** The names of the gRPC status codes, by code. */
+/**
+ * The names of the gRPC status codes, by code.
+ * @see gRPC Status Codes
+ */
 const CODE_NAMES: readonly string[] = [
   'OK',
   'CANCELLED',

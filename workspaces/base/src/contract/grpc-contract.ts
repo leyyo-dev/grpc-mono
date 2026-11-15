@@ -55,7 +55,10 @@ export interface GrpcContractView {
   fromPlain(schema: DescMessage, plain: unknown): Message;
 }
 
-/** Code-first gRPC: the `.proto` of a contract class, and its service at run time. */
+/**
+ * Code-first gRPC: the `.proto` of a contract class, and its service at run time.
+ * @see Protocol Buffers (proto3)
+ */
 export interface GrpcContract {
   /**
    * The files of a contract, its numbers taken from `numbers` (the generated module the package

@@ -63,7 +63,10 @@ export interface GrpcRpc {
   /** The method's name in the `.proto`: `GetOrder`. */
   readonly name: string;
   readonly stream: RpcStream;
-  /** The input type (`@Input`), its message; `google.protobuf.Empty` without one. */
+  /**
+   * The input type (`@Input`), its message; `google.protobuf.Empty` without one.
+   * @see Protocol Buffers (proto3)
+   */
   readonly input: TypeNode | undefined;
   /** The output type (`@Output`), its message; `google.protobuf.Empty` without one. */
   readonly output: TypeNode | undefined;
