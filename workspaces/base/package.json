@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc",
-  "version": "0.1.39",
+  "version": "2.0.0",
   "description": "gRPC of the Leyyo platform for Node.js: the grpc-server and grpc-client areas, their providers' base, controllers, clients and errors",
   "keywords": [
     "leyyo",
@@ -60,16 +60,16 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/app-infra": "^0.1.36",
-    "@leyyo/core": "^4.1.218",
+    "@leyyo/app-infra": "^2.0.0",
+    "@leyyo/core": "^2.0.0",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/app-infra": "^0.1.36",
-    "@leyyo/common-http": "^4.1.218",
-    "@leyyo/core": "^4.1.223",
-    "@leyyo/server": "^4.1.65"
+    "@leyyo/app-infra": "^2.0.0",
+    "@leyyo/common-http": "^2.0.0",
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/server": "^2.0.0"
   },
   "peerDependenciesMeta": {
     "vitest": {
