@@ -62,6 +62,9 @@ function textOf(metadata: Metadata): Record<string, string> {
   return text;
 }
 
+/** The failure of an error that escaped the route: `INTERNAL`, nothing of the error shown. */
+const INTERNAL: GrpcFailure = { code: 13, message: 'internal error', details: [] };
+
 /** The grpc-js status of a gRPC status code; `INTERNAL` for an unknown one. */
 function statusOf(code: number): status {
   const name = status[code] as keyof typeof status | undefined;
@@ -181,25 +184,50 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     switch (method.methodKind) {
       case 'unary':
         return (call: ServerUnaryCall<Message, Message>, callback: sendUnaryData<Message>) => {
-          void this._answer(route, method, call, { message: call.request }, callback);
+          this._answer(route, method, call, { message: call.request }, callback);
         };
       case 'client_streaming':
         return (call: ServerReadableStream<Message, Message>, callback: sendUnaryData<Message>) => {
-          void this._answer(route, method, call, { messages: requestsOf(call) }, callback);
+          this._answer(route, method, call, { messages: requestsOf(call) }, callback);
         };
       case 'server_streaming':
         return (call: ServerWritableStream<Message, Message>) => {
-          void this._write(route, method, call, { message: call.request });
+          this._write(route, method, call, { message: call.request });
         };
       case 'bidi_streaming':
         return (call: ServerDuplexStream<Message, Message>) => {
-          void this._write(route, method, call, { messages: requestsOf(call) });
+          this._write(route, method, call, { messages: requestsOf(call) });
         };
     }
   }
 
-  /** Runs the call and answers it once. */
-  private async _answer(
+  /**
+   * Runs the call and answers it exactly once: an error nobody expected (the route, the stream
+   * of the answer) is logged and answered `INTERNAL`, so the client never waits for its deadline
+   * and the error never escapes as an unhandled rejection.
+   */
+  private _answer(
+    route: GrpcServiceRoute,
+    method: DescMethod,
+    call: AnyServerCall,
+    input: Pick<GrpcInbound, 'message' | 'messages'>,
+    callback: sendUnaryData<Message>,
+  ): void {
+    let isAnswered = false;
+    const answer: sendUnaryData<Message> = (error, value) => {
+      if (!isAnswered) {
+        isAnswered = true;
+        callback(error, value);
+      }
+    };
+    this._run(route, method, call, input, answer).catch((e: unknown) => {
+      this._logFailed(method, e);
+      answer(endStatusOf(INTERNAL));
+    });
+  }
+
+  /** Runs the call and hands its answer to `callback`. */
+  private async _run(
     route: GrpcServiceRoute,
     method: DescMethod,
     call: AnyServerCall,
@@ -216,8 +244,35 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     }
   }
 
+  /**
+   * Writes the messages of a streaming call; an error nobody expected (the route, the stream of
+   * the answer, a call reset while waiting for `drain`) is logged and ends the call `INTERNAL`,
+   * unless the client already left. It never escapes as an unhandled rejection.
+   */
+  private _write(
+    route: GrpcServiceRoute,
+    method: DescMethod,
+    call: ServerWritableStream<Message, Message> | ServerDuplexStream<Message, Message>,
+    input: Pick<GrpcInbound, 'message' | 'messages'>,
+  ): void {
+    this._stream(route, method, call, input).catch((e: unknown) => {
+      this._logFailed(method, e);
+      if (!call.cancelled && !call.writableEnded) {
+        call.emit('error', endStatusOf(INTERNAL));
+      }
+    });
+  }
+
+  /** Logs an error that escaped the route of a call. */
+  private _logFailed(method: DescMethod, e: unknown): void {
+    logger.named('leyyo.grpc.GrpcJsServerProvider').error('grpc call failed', e, {
+      service: method.parent.typeName,
+      method: method.name,
+    });
+  }
+
   /** Runs the call and writes its messages as they come, waiting when the client is slow. */
-  private async _write(
+  private async _stream(
     route: GrpcServiceRoute,
     method: DescMethod,
     call: ServerWritableStream<Message, Message> | ServerDuplexStream<Message, Message>,

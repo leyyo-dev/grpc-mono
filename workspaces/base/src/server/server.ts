@@ -27,6 +27,7 @@ import {
   toErrorResult,
   token,
   testResets,
+  tracing,
 } from '@leyyo/core';
 import { isIP } from 'node:net';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
@@ -282,7 +283,16 @@ class OutputStream implements GrpcStream {
       }
     } finally {
       if (!isDone) {
-        await iterator.return?.();
+        // The handler's own clean-up (its `finally`) may fail while it stops; the call is over
+        // by then, so the error is only logged and never escapes to the provider.
+        try {
+          await iterator.return?.();
+        } catch (e) {
+          logger.named('leyyo.grpc.GrpcServer').error('grpc stream failed to stop', e, {
+            service: this._method.parent.typeName,
+            method: this._method.name,
+          });
+        }
       }
       const code = this.failure?.code ?? (isDone ? 0 : 1);
       this._ended(code);
@@ -647,8 +657,14 @@ export class GrpcServer {
     return asl.run(
       'grpc',
       async (): Promise<GrpcOutcome> => {
-        // The fields the caller propagated (W3C baggage), through their rules.
-        propagation.fromHeaders(inbound.metadata);
+        // The fields another service propagated (W3C baggage), through their rules, only from a
+        // trusted caller (`isBaggageTrusted` of the call's transport, else of the server); the
+        // caller's trace context is read either way.
+        if (inbound.isBaggageTrusted ?? this._provider?.isBaggageTrusted === true) {
+          propagation.fromHeaders(inbound.metadata);
+        } else {
+          tracing.extract(inbound.metadata);
+        }
         // The calls the handler makes end with this one (GrpcClient reads them).
         asl.set(GRPC_INBOUND, {
           signal: inbound.signal,

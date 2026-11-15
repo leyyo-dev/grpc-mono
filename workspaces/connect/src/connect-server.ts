@@ -1,4 +1,4 @@
-import { logger, type ProviderFactory } from '@leyyo/core';
+import { DeveloperError, logger, type ProviderFactory } from '@leyyo/core';
 import {
   createSecureServer,
   createServer,
@@ -18,8 +18,19 @@ import type { ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter, type ConnectNodeAdapterOptions } from '@connectrpc/connect-node';
 import { connectServices } from './connect-services.ts';
 
-/** Options of `.connect(...)`: those of Connect's Node adapter, without the routes. */
-export type ConnectServerOptions = Omit<ConnectNodeAdapterOptions, 'routes'>;
+/** Options of `.connect(...)`: those of Connect's Node adapter, without the routes, and Leyyo's. */
+export interface ConnectServerOptions extends Omit<ConnectNodeAdapterOptions, 'routes'> {
+  /**
+   * How long an HTTP/2 connection may stay without any activity (no frame read or written)
+   * before the server closes it (`setTimeout` of the HTTP/2 server); 300 000 (5 minutes) by
+   * default, `0` turns it off. It bounds the connections a client opens and leaves idle. A
+   * server stream that sends nothing for longer is cut too: send a message in time, or raise it.
+   */
+  readonly idleTimeoutMs?: number;
+}
+
+/** How long an HTTP/2 connection may stay idle by default: 5 minutes. */
+const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
 
 /** Options a Connect server setup collects. */
 export interface ConnectServerSetupOptions extends GrpcServerSetupOptions {
@@ -50,7 +61,9 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   readonly native: Http2Server | Http2SecureServer;
   private readonly _routes: ((router: ConnectRouter) => void)[] = [];
   private readonly _sessions = new Set<ServerHttp2Session>();
-  private readonly _options: ConnectServerOptions;
+  private readonly _options: Omit<ConnectServerOptions, 'idleTimeoutMs'>;
+  /** How long a connection may stay idle; 0 for no limit. */
+  readonly idleTimeoutMs: number;
 
   /** The setup of a Connect server: `.connect(...)`, `.grpc(...)`, `.attach()`. */
   static create(name?: string): ConnectServerSetup {
@@ -70,7 +83,21 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
           options: overridden,
         });
     }
-    this._options = given;
+    const { idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, ...adapter } = given;
+    if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 0) {
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-options',
+        'idleTimeoutMs must be a whole number of at least 0',
+        {
+          option: 'idleTimeoutMs',
+          value: idleTimeoutMs,
+          hint: 'idleTimeoutMs is the milliseconds an HTTP/2 connection may stay idle; 0 turns the limit off.',
+          fix: 'Give it as a whole number: ConnectServerProvider.create().connect({ idleTimeoutMs: 300_000 }), or leave it out for 5 minutes.',
+        },
+      );
+    }
+    this.idleTimeoutMs = idleTimeoutMs;
+    this._options = adapter;
     const tls = this.tls;
     this.native =
       tls?.cert === undefined || tls.key === undefined
@@ -82,6 +109,9 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
             requestCert: tls.isClientCertRequired === true,
             rejectUnauthorized: tls.isClientCertRequired === true,
           });
+    // An idle session is destroyed after it (Node's default without a 'timeout' listener), so
+    // connections left open by clients do not pile up.
+    this.native.setTimeout(this.idleTimeoutMs);
     this.native.on('session', (session) => {
       this._sessions.add(session);
       session.once('close', () => this._sessions.delete(session));
@@ -116,6 +146,14 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
       this.native.once('error', reject);
       this.native.listen(this.port, this.host, () => {
         this.native.off('error', reject);
+        // An error of the listening server (EMFILE on accept) must never be left without a
+        // listener: Node would throw it as an uncaught exception, which ends the process.
+        this.native.on('error', (e: unknown) => {
+          logger.named('leyyo.grpc.ConnectServerProvider').error('grpc server error', e, {
+            host: this.host,
+            port: this.port,
+          });
+        });
         resolve({ host: this.host, port: (this.native.address() as AddressInfo).port });
       });
     });

@@ -56,11 +56,9 @@ export {
 export { grpcMetrics, type GrpcMetrics, type MetricFactory } from './metrics.ts';
 
 // The clients: the grpc-client area, its providers' base, the clients of target services.
-export {
-  GrpcClientCanceledError,
-  GrpcClientNetworkError,
-  GrpcClientTimeoutError,
-} from './client/errors.ts';
+export { GrpcClientCanceledError } from './client/errors/grpc-client-canceled.error.ts';
+export { GrpcClientNetworkError } from './client/errors/grpc-client-network.error.ts';
+export { GrpcClientTimeoutError } from './client/errors/grpc-client-timeout.error.ts';
 export {
   GrpcClientProvider,
   GrpcClientSetup,
@@ -102,15 +100,11 @@ export {
 } from './contract/grpc-api.ts';
 export {
   grpcContract,
-  TimestampInvalidError,
   type GrpcContract,
   type GrpcContractView,
   type GrpcProtoFiles,
 } from './contract/grpc-contract.ts';
+export { TimestampInvalidError } from './contract/timestamp-invalid.error.ts';
 export type { ProtoNumbers, ProtoNumberSet } from './contract/proto-numbers.ts';
-export {
-  grpcValidation,
-  MessageInvalidError,
-  type GrpcValidation,
-  type MessageViolation,
-} from './server/validation.ts';
+export { grpcValidation, type GrpcValidation, type MessageViolation } from './server/validation.ts';
+export { MessageInvalidError } from './server/message-invalid.error.ts';

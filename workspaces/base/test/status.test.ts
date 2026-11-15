@@ -57,3 +57,29 @@ describe('[15.2] broken details', () => {
     ).toBeUndefined();
   });
 });
+
+describe('[15.3] params from a remote server', () => {
+  it('[15.3.1] keys that are names of every object (__proto__, constructor, prototype) are left out', () => {
+    const info = create(ErrorInfoSchema, {
+      reason: 'X',
+      domain: 'leyyo',
+      metadata: {
+        ['__proto__']: '{"isAdmin":true}',
+        constructor: 'c',
+        prototype: 'p',
+        orderId: '13',
+        $json: '__proto__,orderId',
+      },
+    });
+    const value = toBinary(ErrorInfoSchema, info);
+    const error = grpcStatus.errorOf({
+      code: 9,
+      message: 'x',
+      details: [{ type: info.$typeName, value }],
+    });
+    expect(error?.params).toEqual({ orderId: 13 });
+    expect(Object.getPrototypeOf(error?.params)).toBe(Object.prototype);
+    expect((error?.params as { isAdmin?: unknown }).isAdmin).toBeUndefined();
+    expect(Object.keys(error?.params ?? {})).toEqual(['orderId']);
+  });
+});

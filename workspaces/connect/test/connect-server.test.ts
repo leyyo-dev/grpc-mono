@@ -1,3 +1,6 @@
+import { connect } from 'node:http2';
+import { describe, expect, it } from 'vitest';
+import { DeveloperError, ServiceUnavailableError } from '@leyyo/core';
 import { GrpcClient } from '@leyyo/grpc';
 import { grpcSuite, SuiteService } from '@leyyo/grpc/testing';
 import { GrpcJsClientProvider } from '@leyyo/grpc-grpcjs';
@@ -8,4 +11,56 @@ grpcSuite(5, {
   server: (options) => ConnectServerProvider.create().grpc(options).attach(),
   client: (options) => GrpcJsClientProvider.create().client(options).attach(),
   target: (name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach(),
+});
+
+/** A Connect server of its own, outside the pool. */
+class ListeningServer extends ConnectServerProvider {
+  constructor() {
+    super('listen-test', { grpc: { port: 0, host: '127.0.0.1', drainTimeoutMs: 100 } });
+  }
+}
+
+/** A Connect server of its own with the idle limit given. */
+class IdleServer extends ConnectServerProvider {
+  constructor(idleTimeoutMs?: number) {
+    super('idle-test', {
+      grpc: { port: 0, host: '127.0.0.1', drainTimeoutMs: 100 },
+      ...(idleTimeoutMs === undefined ? {} : { connect: { idleTimeoutMs } }),
+    });
+  }
+}
+
+describe('[5.3] the HTTP/2 server of Connect', () => {
+  it('[5.3.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
+    const server = new ListeningServer();
+    await server.listen();
+    // Without a listener, emitting 'error' throws: an uncaught exception that ends the process.
+    expect(() => server.native.emit('error', new ServiceUnavailableError())).not.toThrow();
+    await server.close();
+  });
+
+  it('[5.3.2] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
+    expect(new IdleServer().idleTimeoutMs).toBe(300_000);
+    expect(new IdleServer().isBaggageTrusted).toBe(false);
+    expect(() => new IdleServer(-1)).toThrow(DeveloperError);
+    const server = new IdleServer(100);
+    const { port } = await server.listen();
+    const session = connect(`http://127.0.0.1:${String(port)}`);
+    session.on('error', () => undefined);
+    const closed = await Promise.race([
+      new Promise<boolean>((resolve) => {
+        session.once('close', () => {
+          resolve(true);
+        });
+      }),
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          resolve(false);
+        }, 2_000);
+      }),
+    ]);
+    session.destroy();
+    await server.close();
+    expect(closed).toBe(true);
+  });
 });

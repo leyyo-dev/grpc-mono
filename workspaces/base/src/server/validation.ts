@@ -1,18 +1,8 @@
-import { BadRequestError, ErrorDef, setupError } from '@leyyo/core';
+import { setupError } from '@leyyo/core';
 import type { DescMessage, Message } from '@bufbuild/protobuf';
 import { pathToString } from '@bufbuild/protobuf/reflect';
 import type { Validator } from '@bufbuild/protovalidate';
-
-/**
- * A request broke the protovalidate rules of its message (`buf.validate` in the `.proto`); the
- * call is answered `INVALID_ARGUMENT`. Its params name the fields and the rules, never the values.
- */
-@ErrorDef({
-  message: 'The request breaks the rules of {{message}}',
-  group: 'validation',
-  fqn: 'leyyo.grpc.MessageInvalidError',
-})
-export class MessageInvalidError extends BadRequestError {}
+import { MessageInvalidError } from './message-invalid.error.ts';
 
 /** One broken rule: the path of the field and the id of the rule. */
 export interface MessageViolation {

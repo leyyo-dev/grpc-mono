@@ -29,6 +29,12 @@ export const ERROR_DOMAIN = 'leyyo';
 /** The `ErrorInfo.metadata` key that lists the params sent as JSON (every one but strings). */
 export const JSON_KEYS = '$json';
 
+/**
+ * Keys every JavaScript object has; a remote `ErrorInfo.metadata` key with such a name would
+ * change the prototype of the params (`__proto__`) or shadow it, so it is left out.
+ */
+const OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** The gRPC status of an error's HTTP status; the error itself travels as its name. */
 const STATUS_TO_CODE: Readonly<Record<number, number>> = {
   400: 3, // INVALID_ARGUMENT
@@ -255,7 +261,7 @@ export class GrpcStatusTool {
     const asJson = new Set((info.metadata[JSON_KEYS] ?? '').split(',').filter((k) => k !== ''));
     const params: ErrorParams = {};
     for (const [key, value] of Object.entries(info.metadata)) {
-      if (key !== JSON_KEYS) {
+      if (key !== JSON_KEYS && !OBJECT_KEYS.has(key)) {
         params[key] = asJson.has(key) ? (JSON.parse(value) as unknown) : value;
       }
     }

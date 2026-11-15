@@ -34,11 +34,9 @@ import {
 import { GRPC_INBOUND } from '../wire/inbound.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
-import {
-  GrpcClientCanceledError,
-  GrpcClientNetworkError,
-  GrpcClientTimeoutError,
-} from './errors.ts';
+import { GrpcClientCanceledError } from './errors/grpc-client-canceled.error.ts';
+import { GrpcClientNetworkError } from './errors/grpc-client-network.error.ts';
+import { GrpcClientTimeoutError } from './errors/grpc-client-timeout.error.ts';
 import {
   checkThreshold,
   checkTimeout,
@@ -456,6 +454,7 @@ export class GrpcClient<S extends DescService = DescService> {
       inbound?.deadline === undefined
         ? undefined
         : Math.max(1, Math.ceil(inbound.deadline.getTime() - Date.now()));
+    const effectiveMs = remainingMs === undefined ? timeoutMs : Math.min(timeoutMs, remainingMs);
     const signals = [options.signal, inbound?.signal].filter(
       (s): s is AbortSignal => s !== undefined,
     );
@@ -481,7 +480,9 @@ export class GrpcClient<S extends DescService = DescService> {
       path: `/${this.service.typeName}/${method.name}`,
       request: {
         metadata,
-        timeoutMs: remainingMs === undefined ? timeoutMs : Math.min(timeoutMs, remainingMs),
+        timeoutMs: effectiveMs,
+        // Fixed now: a stream opens when its iteration starts, which may be much later.
+        deadline: Date.now() + effectiveMs,
         ...(signal === undefined ? {} : { signal }),
       },
       startedAt: performance.now(),

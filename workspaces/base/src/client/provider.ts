@@ -42,6 +42,13 @@ export interface GrpcCallRequest {
   /** Text metadata, keys in lower case. */
   readonly metadata: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
+  /**
+   * When the call ends at the latest (epoch milliseconds), fixed when `GrpcClient` prepared it, so
+   * a stream opened later (its iteration starts late) keeps it and never outlives the deadline of
+   * the call it was made in. Without it the provider counts `timeoutMs` from the moment the
+   * channel's method is called.
+   */
+  readonly deadline?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -56,13 +63,19 @@ export interface GrpcChannel {
   unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply>;
   /** Sends a server-streaming call and reads its messages; the deadline covers the whole stream. */
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream;
-  /** Sends the messages of a client-streaming call as they come, then reads the answer. */
+  /**
+   * Sends the messages of a client-streaming call as they come, then reads the answer. When
+   * `messages` throw, the call is cancelled and rejected with their error, as it is.
+   */
   clientStream(
     method: DescMethod,
     messages: AsyncIterable<Message>,
     request: GrpcCallRequest,
   ): Promise<GrpcReply>;
-  /** Sends and reads the messages of a bidi call at the same time. */
+  /**
+   * Sends and reads the messages of a bidi call at the same time. When `messages` throw, the call
+   * is cancelled and its iteration throws their error, as it is.
+   */
   bidiStream(
     method: DescMethod,
     messages: AsyncIterable<Message>,

@@ -44,7 +44,8 @@ address (without the port; Connect gives none) are also `CALL_REQUEST` of `@leyy
 `@Authenticate` of `@leyyo/security` and the caller middleware read them as on HTTP
 (`authorization: Bearer ...` in the metadata).
 A call a handler makes to another service is never given a later deadline than the handler's own
-call, and it is cancelled with it. A failed call throws the error the service answered when its
+call, and it is cancelled with it; the deadline is fixed when the call is made, so a stream
+iterated later keeps it. A failed call throws the error the service answered when its
 class is known here and fits the gRPC status, else the error of the status; a client or bidi
 stream whose `inputs` throw fails with that error as it is. `close()` of `grpcServer` forgets the
 handlers, so a later `mount` starts anew. A code-first `date` that is no valid date is
@@ -212,6 +213,15 @@ the older `v1alpha`), so `grpcurl` and Postman list the services and read their 
 the `.proto` files: `grpcurl -plaintext localhost:50051 list`. It is off by default, as it shows
 the whole schema to whoever reaches the port; turn it on where only people of the team reach it.
 Extensions (proto2) are not reflected.
+
+## Baggage of the callers
+
+The client sends the context fields marked `propagate` in the W3C `baggage` metadata. The server
+reads them into the call only with `.grpc({ isBaggageTrusted: true })`; it is off by default, so
+a caller cannot set the tenant, the flags or the locale of a call. Turn it on for an internal
+server whose callers are other services of the cluster. The trace context (`traceparent`) is
+read either way. gRPC-Web on the HTTP server (`@leyyo/grpc-web`) follows the HTTP server's
+`isBaggageTrusted` instead.
 
 ## Call endpoints on the hub
 

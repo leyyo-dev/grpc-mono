@@ -1,4 +1,4 @@
-import { type AnyClass, BadRequestError, ErrorDef, setupError } from '@leyyo/core';
+import { type AnyClass, setupError } from '@leyyo/core';
 import {
   create,
   createFileRegistry,
@@ -30,16 +30,7 @@ import {
 import type { ProtoNumbers } from './proto-numbers.ts';
 import { protoPrinter } from './proto-printer.ts';
 import { serviceModel } from './service-model.ts';
-
-/**
- * A date field of a code-first contract holds no valid date (`new Date('x')`, a text that is no
- * date), so it has no `google.protobuf.Timestamp`. Its params name the field, never the value.
- */
-@ErrorDef({
-  message: 'The field {{field}} of {{message}} is not a valid date',
-  fqn: 'leyyo.grpc.TimestampInvalidError',
-})
-export class TimestampInvalidError extends BadRequestError {}
+import { TimestampInvalidError } from './timestamp-invalid.error.ts';
 
 /** The files of a code-first contract, written by the test of its package. */
 export interface GrpcProtoFiles {

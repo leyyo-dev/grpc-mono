@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { create } from '@bufbuild/protobuf';
-import { provider } from '@leyyo/core';
-import { GrpcClient, GrpcClientProvider, grpcServer } from '@leyyo/grpc';
+import { describe, expect, it, vi } from 'vitest';
+import { create, type Message } from '@bufbuild/protobuf';
+import { provider, ServiceUnavailableError } from '@leyyo/core';
+import {
+  GrpcClient,
+  GrpcClientProvider,
+  grpcServer,
+  type GrpcOutcome,
+  type GrpcServiceRoute,
+} from '@leyyo/grpc';
 import { grpcSuite, SuiteService } from '@leyyo/grpc/testing';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
@@ -48,5 +54,175 @@ describe('[2.3] the signal of a grpc-js call', () => {
     expect(cancelled.ok ? undefined : cancelled.failure.code).toBe(1);
     expect(performance.now() - startedAt).toBeLessThan(1_000);
     channel.close();
+  });
+});
+
+/** A grpc-js server of its own, outside the pool, serving a route the test writes. */
+class RouteServer extends GrpcJsServerProvider {
+  constructor() {
+    super('route-test', { grpc: { port: 0, host: '127.0.0.1', drainTimeoutMs: 100 } });
+  }
+}
+
+describe('[2.4] a route that fails under grpc-js', () => {
+  /** Serves `handle` for every method of the suite's service; returns the channel to it. */
+  async function serve(
+    handle: GrpcServiceRoute['handle'],
+  ): Promise<{ channel: ReturnType<GrpcClientProvider['open']>; close: () => Promise<void> }> {
+    const server = new RouteServer();
+    server.addService({
+      service: SuiteService,
+      methods: SuiteService.methods,
+      handle,
+    });
+    const address = await server.listen();
+    const channel = provider.get(GrpcClientProvider).open(`127.0.0.1:${String(address.port)}`);
+    return {
+      channel,
+      close: async () => {
+        channel.close();
+        await server.close();
+      },
+    };
+  }
+
+  /** A stream whose messages fail. */
+  function failing(): GrpcOutcome {
+    return {
+      ok: true,
+      stream: {
+        failure: undefined,
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new ServiceUnavailableError()),
+        }),
+      },
+    };
+  }
+
+  it('[2.4.1] a client stream whose answer fails is INTERNAL at once, not at its deadline', async () => {
+    const { channel, close } = await serve(() => Promise.resolve(failing()));
+    const method = SuiteService.method.sum;
+    const none: AsyncIterable<never> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.resolve({ done: true, value: undefined }),
+      }),
+    };
+    const startedAt = performance.now();
+    const reply = await channel.clientStream(method, none, { metadata: {}, timeoutMs: 3_000 });
+    expect(reply.ok ? undefined : reply.failure.code).toBe(13);
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    await close();
+  });
+
+  it('[2.4.2] a route that throws still answers a unary call, INTERNAL', async () => {
+    const { channel, close } = await serve(() => Promise.reject(new ServiceUnavailableError()));
+    const method = SuiteService.method.getOrder;
+    const reply = await channel.unary(method, create(method.input, {}), {
+      metadata: {},
+      timeoutMs: 3_000,
+    });
+    expect(reply.ok ? undefined : reply.failure.code).toBe(13);
+    await close();
+  });
+
+  it('[2.4.3] a server stream whose messages fail is ended INTERNAL; nothing escapes', async () => {
+    const { channel, close } = await serve(() => Promise.resolve(failing()));
+    const method = SuiteService.method.watch;
+    const stream = channel.serverStream(method, create(method.input, {}), {
+      metadata: {},
+      timeoutMs: 3_000,
+    });
+    const startedAt = performance.now();
+    const messages: unknown[] = [];
+    for await (const message of stream) {
+      messages.push(message);
+    }
+    expect(messages).toEqual([]);
+    expect(stream.failure?.code).toBe(13);
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    await close();
+  });
+
+  /**
+   * Endless large requests, as fast as the call takes them; `returned` says whether the stream
+   * was given back (its `return()` ran).
+   */
+  function endless(method: typeof SuiteService.method.sum): {
+    readonly lines: AsyncIterable<Message>;
+    readonly returned: () => boolean;
+  } {
+    let isReturned = false;
+    const line = create(method.input, { sku: 'x'.repeat(64 * 1024), quantity: 1 });
+    return {
+      lines: {
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.resolve({ done: false, value: line }),
+          return: () => {
+            isReturned = true;
+            return Promise.resolve({ done: true, value: undefined });
+          },
+        }),
+      },
+      returned: () => isReturned,
+    };
+  }
+
+  it('[2.4.4] a client stream the server ends first stops pumping and gives its requests back', async () => {
+    const method = SuiteService.method.sum;
+    // Answers at once, without reading the requests.
+    const { channel, close } = await serve(() =>
+      Promise.resolve({ ok: true, message: create(method.output, { sku: 'early' }) }),
+    );
+    const source = endless(method);
+    const reply = await channel.clientStream(method, source.lines, {
+      metadata: {},
+      timeoutMs: 3_000,
+    });
+    expect(reply.ok ? reply.message : undefined).toMatchObject({ sku: 'early' });
+    await vi.waitFor(() => {
+      expect(source.returned()).toBe(true);
+    });
+    await close();
+  });
+
+  it('[2.4.5] requests that fail cancel the call and reject it with their own error', async () => {
+    const method = SuiteService.method.sum;
+    const { channel, close } = await serve(() => new Promise<never>(() => undefined));
+    const broken = new TypeError('the source broke');
+    const lines: AsyncIterable<Message> = {
+      [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(broken) }),
+    };
+    await expect(
+      channel.clientStream(method, lines, { metadata: {}, timeoutMs: 3_000 }),
+    ).rejects.toBe(broken);
+    const bidi = channel.bidiStream(SuiteService.method.echo, lines, {
+      metadata: {},
+      timeoutMs: 3_000,
+    });
+    const read = async (): Promise<void> => {
+      for await (const message of bidi) {
+        expect(message).toBeUndefined();
+      }
+    };
+    await expect(read()).rejects.toBe(broken);
+    await close();
+  });
+
+  it('[2.4.6] a stream opened late keeps the deadline it was given', async () => {
+    const { channel, close } = await serve(() => new Promise<never>(() => undefined));
+    const method = SuiteService.method.watch;
+    const stream = channel.serverStream(method, create(method.input, {}), {
+      metadata: {},
+      timeoutMs: 400,
+      deadline: Date.now() + 400,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const startedAt = performance.now();
+    for await (const message of stream) {
+      expect(message).toBeUndefined();
+    }
+    expect(stream.failure?.code).toBe(4);
+    expect(performance.now() - startedAt).toBeLessThan(250);
+    await close();
   });
 });

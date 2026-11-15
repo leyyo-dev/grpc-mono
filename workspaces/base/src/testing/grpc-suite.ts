@@ -24,6 +24,7 @@ import {
   type GetOrderRequest,
   type Line,
   type LineSchema,
+  type TraceReply,
   type TraceReplySchema,
   type WatchRequest,
   type WaitReplySchema,
@@ -35,11 +36,9 @@ import {
   HealthCheckResponse_ServingStatus as ServingStatus,
 } from '../gen/grpc/health/v1/health_pb.ts';
 import { GrpcClient, grpcClients } from '../client/client.ts';
-import {
-  GrpcClientCanceledError,
-  GrpcClientNetworkError,
-  GrpcClientTimeoutError,
-} from '../client/errors.ts';
+import { GrpcClientCanceledError } from '../client/errors/grpc-client-canceled.error.ts';
+import { GrpcClientNetworkError } from '../client/errors/grpc-client-network.error.ts';
+import { GrpcClientTimeoutError } from '../client/errors/grpc-client-timeout.error.ts';
 import { GrpcClientProvider, type GrpcClientOptions } from '../client/provider.ts';
 import type { GrpcServerOptions, GrpcServerProvider } from '../server/provider.ts';
 import { grpcCall } from '../server/grpc-call.ctx.ts';
@@ -166,6 +165,11 @@ class SuiteGrpc {
       if (input.count === 0) {
         waits.push(signal.aborted);
       }
+      if (input.orderId === 66n) {
+        // A handler whose clean-up fails when the client leaves.
+        // eslint-disable-next-line no-unsafe-finally -- the test needs a finally that throws
+        throw new ServiceUnavailableError();
+      }
     }
   }
 
@@ -217,7 +221,8 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
   let target = '';
 
   beforeAll(async () => {
-    setup.server({ port: 0, host: '127.0.0.1', drainTimeoutMs: 1_000 });
+    // Trusted: the suite's client is another service, whose baggage the server reads.
+    setup.server({ port: 0, host: '127.0.0.1', drainTimeoutMs: 1_000, isBaggageTrusted: true });
     setup.client({ timeoutMs: 5_000 });
     grpcServer.mount({ controllers: [SuiteGrpc] });
     const address = await grpcServer.listen();
@@ -459,6 +464,62 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         }
       })().catch((e: unknown) => e);
       expect(failed).toBe(thrown);
+    });
+
+    it(`${id(1, 21)} a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {
+      const before = waits.length;
+      const users: string[] = [];
+      for await (const order of client.callServerStream('watch', { orderId: 66n, count: 0 })) {
+        users.push(order.user);
+        if (users.length === 2) {
+          break;
+        }
+      }
+      expect(users).toHaveLength(2);
+      await expect.poll(() => waits.slice(before)).toEqual([true]);
+      // The clean-up's error is past; an unhandled one would have failed the run by now.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const order = await client.call('getOrder', { orderId: 7n });
+      expect(order.id).toBe(7n);
+    });
+
+    it(`${id(1, 22)} the baggage of a call is read only when its transport trusts the caller`, async () => {
+      const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
+      const method = SuiteService.method.trace;
+      const tenantOf = async (isBaggageTrusted: boolean | undefined): Promise<string> => {
+        const outcome = await route?.handle(method, {
+          message: create(method.input, {}),
+          metadata: { baggage: 'leyyo.grpc.suite.Tenant.tenantId=%22t-x%22' },
+          signal: new AbortController().signal,
+          ...(isBaggageTrusted === undefined ? {} : { isBaggageTrusted }),
+        });
+        if (outcome === undefined || !outcome.ok || !('message' in outcome)) {
+          return 'failed';
+        }
+        return (outcome.message as TraceReply).metadata['suite-tenant'] ?? 'none';
+      };
+      // The server of the suite trusts its callers; a transport that does not (gRPC-Web on a
+      // public HTTP server) says so for its calls.
+      expect(await tenantOf(undefined)).toBe('t-x');
+      expect(await tenantOf(false)).toBe('');
+    });
+
+    it(`${id(1, 23)} a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
+      const stream = client.callServerStream(
+        'watch',
+        { orderId: 1n, count: 0 },
+        { timeoutMs: 400 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const startedAt = performance.now();
+      const read = async (): Promise<void> => {
+        for await (const order of stream) {
+          expect(order.id).toBe(1n);
+        }
+      };
+      await expect(read()).rejects.toBeInstanceOf(GrpcClientTimeoutError);
+      // About 100 ms left of the 400 when the iteration starts; never a fresh 400.
+      expect(performance.now() - startedAt).toBeLessThan(250);
     });
   });
   describe(`${id(2)} the health protocol, grpc.health.v1`, () => {

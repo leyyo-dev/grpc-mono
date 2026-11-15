@@ -131,13 +131,13 @@ function withComment(comment: string | undefined): { readonly comment?: string }
 }
 const DESCRIPTION = 'leyyo.doc.Description';
 
-/** `orderId` → `order_id`, `OrderStatus` → `ORDER_STATUS` with `upper`. */
-function snake(name: string, upper = false): string {
+/** `orderId` → `order_id`, `OrderStatus` → `ORDER_STATUS` with `isUpper`. */
+function snake(name: string, isUpper = false): string {
   const out = name
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return upper ? out.toUpperCase() : out.toLowerCase();
+  return isUpper ? out.toUpperCase() : out.toLowerCase();
 }
 
 /** `order-status` → `OrderStatus`. */

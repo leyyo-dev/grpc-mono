@@ -66,13 +66,20 @@ The grpc-js method is `.grpcJs(...)`, Connect's `.connect(...)`; the server area
 
 Leyyo options of `.grpc(...)`, the same type for every server provider:
 
-| Option                   | Default   | Meaning                                   |
-| ------------------------ | --------- | ----------------------------------------- |
-| `port`                   | 50051     | 0 picks a free port                       |
-| `host`                   | `0.0.0.0` |                                           |
-| `maxReceiveMessageBytes` | 4 MB      | a larger message is `RESOURCE_EXHAUSTED`  |
-| `maxSendMessageBytes`    | 4 MB      |                                           |
-| `drainTimeoutMs`         | 10 000    | closing waits this long for running calls |
+| Option                   | Default   | Meaning                                      |
+| ------------------------ | --------- | -------------------------------------------- |
+| `port`                   | 50051     | 0 picks a free port                          |
+| `host`                   | `0.0.0.0` |                                              |
+| `maxReceiveMessageBytes` | 4 MB      | a larger message is `RESOURCE_EXHAUSTED`     |
+| `maxSendMessageBytes`    | 4 MB      |                                              |
+| `drainTimeoutMs`         | 10 000    | closing waits this long for running calls    |
+| `isBaggageTrusted`       | `false`   | read the callers' W3C `baggage` (2026-11-15) |
+
+`isBaggageTrusted` is off, so a caller cannot set the context fields marked `propagate` (tenant,
+flags, locale) through `baggage`; an internal server whose callers are other services turns it
+on. The trace context is read either way. A transport on another port decides for its own calls
+(`GrpcInbound.isBaggageTrusted`): gRPC-Web on the HTTP server takes the HTTP server's
+`isBaggageTrusted`, as its routes do.
 
 Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md`).
 
@@ -154,11 +161,16 @@ for await (const note of orders.callBidiStream('chat', notes)) { ... }
 ```
 
 A stream's messages come as they arrive; its error is thrown after them, while iterating.
-Leaving the loop early cancels the call. The deadline covers the whole call, the stream too.
+Leaving the loop early cancels the call. The deadline covers the whole call, the stream too:
+it is fixed when the call is made (`GrpcCallRequest.deadline`), so a stream whose iteration
+starts late keeps it. A client or bidi stream that the server ends first stops sending at once
+(also while it waits for `drain`) and gives its `inputs` back (`return()`); `inputs` that throw
+cancel the call, which fails with their error as it is, on every provider.
 
 The client sends the context fields marked `propagate` in the W3C `baggage` metadata
 (`propagation.toHeaders`; `shouldPropagate`, which follows `shouldSendCorrelationId` when not
-given), and the server reads them back into the call's context (`propagation.fromHeaders`).
+given), and the server reads them back into the call's context (`propagation.fromHeaders`) when
+it trusts its callers (`isBaggageTrusted`, off by default).
 
 The client sends the correlation id of the current context and the deadline (the call's
 `timeoutMs`, else the client's, else the provider's), opens its channel at its first call and

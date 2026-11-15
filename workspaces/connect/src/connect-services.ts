@@ -36,6 +36,13 @@ export interface ConnectServices {
    * universal request); the handler gets it as `peer` of the call, so `CALL_REQUEST.ip` has it.
    */
   readonly peerKey: ContextKey<string | undefined>;
+  /**
+   * The key of whether the transport trusts the caller's W3C `baggage` (`contextValues` of a
+   * universal request); the handler gets it as `isBaggageTrusted` of the call. Left unset, the
+   * gRPC server's own `isBaggageTrusted` decides; gRPC-Web on the HTTP server sets the HTTP
+   * server's.
+   */
+  readonly baggageTrustKey: ContextKey<boolean | undefined>;
   /** The implementation of a route's service: each method runs the route's handler. */
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>>;
 }
@@ -45,8 +52,14 @@ const PEER_KEY = createContextKey<string | undefined>(undefined, {
   description: 'leyyo.grpc.peer',
 });
 
+/** The key of whether the transport trusts the caller's baggage. */
+const BAGGAGE_TRUST_KEY = createContextKey<boolean | undefined>(undefined, {
+  description: 'leyyo.grpc.baggage-trust',
+});
+
 class ConnectServicesImpl implements ConnectServices {
   readonly peerKey = PEER_KEY;
+  readonly baggageTrustKey = BAGGAGE_TRUST_KEY;
 
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>> {
     const implementation: Record<string, MethodHandler> = {};
@@ -129,11 +142,13 @@ function inboundOf(
 ): GrpcInbound {
   const timeoutMs = context.timeoutMs();
   const peer = context.values.get(PEER_KEY);
+  const isBaggageTrusted = context.values.get(BAGGAGE_TRUST_KEY);
   return {
     ...input,
     metadata: textOf(context.requestHeader),
     signal: context.signal,
     ...(peer === undefined ? {} : { peer }),
+    ...(isBaggageTrusted === undefined ? {} : { isBaggageTrusted }),
     ...(timeoutMs === undefined ? {} : { deadline: new Date(Date.now() + timeoutMs) }),
   };
 }

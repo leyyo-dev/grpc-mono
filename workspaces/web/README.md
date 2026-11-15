@@ -38,12 +38,22 @@ import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at boot
   `GrpcJsServerProvider`).
 - The CORS options of the HTTP server allow the headers of gRPC-Web: `content-type`,
   `x-grpc-web`, `x-user-agent` and `grpc-timeout`, and expose `grpc-status` and `grpc-message`.
-- A server-streaming method is answered when its stream ends (the HTTP server sends one body: a
-  reply of `@leyyo/server` streams text only, never binary frames); client-streaming and bidi
-  methods have no form in gRPC-Web.
+- A server-streaming method sends its frames as they come (a chunked answer), the trailers frame
+  last; an endless stream answers from its first message and holds nothing in memory. A client
+  that goes away (the HTTP server stops writing) aborts the handler's signal at once.
+  Client-streaming and bidi methods have no form in gRPC-Web. On a function platform or through
+  `httpServer.dispatch` the answer is read to its end, as every stream of `@leyyo/server` there.
 - The message limits of the gRPC server provider hold here too (`maxReceiveMessageBytes`,
-  `maxSendMessageBytes`, 4 MiB each by default): a larger message is `RESOURCE_EXHAUSTED`.
+  `maxSendMessageBytes`, 4 MiB each by default): a larger message is `RESOURCE_EXHAUSTED`. The
+  HTTP server reads the request body before the route, within its `bodyLimitBytes` (1 MiB by
+  default): a request above it is answered 413 by the HTTP server (a gRPC-Web client sees an
+  HTTP error, `UNKNOWN`), and the read limit of gRPC-Web is the smaller of the two. Raise
+  `.http({ bodyLimitBytes })` for larger gRPC-Web requests.
+- The caller's W3C `baggage` (context fields marked `propagate`) is read into the call only when
+  the HTTP server trusts its callers (`isBaggageTrusted` of `.http(...)`, else
+  `SERVER_IS_BAGGAGE_TRUSTED`, off by default), as for its own routes; the gRPC server's
+  `isBaggageTrusted` does not count here. The trace context is read either way.
 - The caller's address (`ip` of the HTTP request) is the call's peer, so `CALL_REQUEST.ip` has
   it as on the gRPC port.
-- The HTTP request of `@leyyo/server` carries no signal of a browser that went away; the handler's
-  signal aborts on the deadline the browser gave (`grpc-timeout`) and once the answer is read.
+- The handler's signal aborts on the deadline the browser gave (`grpc-timeout`), when a server
+  stream's browser goes away, and once the answer is written.

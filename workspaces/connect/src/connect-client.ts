@@ -54,6 +54,40 @@ function failureOf(thrown: unknown): GrpcFailure {
   };
 }
 
+/** What the source of a streaming call threw, kept for its caller. */
+interface SourceFailure {
+  isFailed: boolean;
+  error: unknown;
+}
+
+/**
+ * The messages of `messages`; what they throw is kept in `source` first, so the caller fails with
+ * it as it is, whatever Connect makes of the broken stream.
+ * @yields {Message} each request, as it comes.
+ */
+async function* kept(
+  messages: AsyncIterable<Message>,
+  source: SourceFailure,
+): AsyncIterable<Message> {
+  try {
+    yield* messages;
+  } catch (e) {
+    source.isFailed = true;
+    source.error = e;
+    throw e;
+  }
+}
+
+/** The milliseconds left until `deadline`, at least 1 (Connect takes a timeout, not a time). */
+function timeoutOf(deadline: number): number {
+  return Math.max(1, deadline - Date.now());
+}
+
+/** The deadline of the request: the one `GrpcClient` fixed, else `timeoutMs` from now. */
+function deadlineOf(request: GrpcCallRequest): number {
+  return request.deadline ?? Date.now() + request.timeoutMs;
+}
+
 /**
  * The messages a Connect call reads, opened when the iteration starts. Leaving the iteration
  * early cancels the call; an error ends it and is kept as `failure`.
@@ -62,13 +96,16 @@ class ReadStream implements GrpcStream {
   failure: GrpcFailure | undefined;
   private readonly _open: (signal: AbortSignal) => Promise<AsyncIterable<Message>>;
   private readonly _signal: AbortSignal | undefined;
+  private readonly _source: SourceFailure | undefined;
 
   constructor(
     open: (signal: AbortSignal) => Promise<AsyncIterable<Message>>,
     signal: AbortSignal | undefined,
+    source?: SourceFailure,
   ) {
     this._open = open;
     this._signal = signal;
+    this._source = source;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
@@ -86,6 +123,9 @@ class ReadStream implements GrpcStream {
       if (!isDone) {
         own.abort();
       }
+    }
+    if (this._source?.isFailed === true) {
+      throw this._source.error;
     }
   }
 }
@@ -116,7 +156,7 @@ class ConnectChannel implements GrpcChannel {
       const response = await this._transport.unary(
         method as DescMethodUnary,
         request.signal,
-        request.timeoutMs,
+        timeoutOf(deadlineOf(request)),
         request.metadata,
         message,
       );
@@ -127,8 +167,10 @@ class ConnectChannel implements GrpcChannel {
   }
 
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream {
+    // Fixed now, not when the iteration opens the call.
+    const deadline = deadlineOf(request);
     return new ReadStream(
-      (signal) => this._stream(method, signal, request, createAsyncIterable([message])),
+      (signal) => this._stream(method, signal, request, deadline, createAsyncIterable([message])),
       request.signal,
     );
   }
@@ -138,13 +180,24 @@ class ConnectChannel implements GrpcChannel {
     messages: AsyncIterable<Message>,
     request: GrpcCallRequest,
   ): Promise<GrpcReply> {
+    const source: SourceFailure = { isFailed: false, error: undefined };
     try {
       let last: Message | undefined;
-      for await (const message of await this._stream(method, request.signal, request, messages)) {
+      const answers = await this._stream(
+        method,
+        request.signal,
+        request,
+        deadlineOf(request),
+        kept(messages, source),
+      );
+      for await (const message of answers) {
         last = message;
       }
       return { ok: true, message: last ?? create(method.output) };
     } catch (e) {
+      if (source.isFailed) {
+        throw source.error;
+      }
       return { ok: false, failure: failureOf(e) };
     }
   }
@@ -154,9 +207,13 @@ class ConnectChannel implements GrpcChannel {
     messages: AsyncIterable<Message>,
     request: GrpcCallRequest,
   ): GrpcStream {
+    // Fixed now, not when the iteration opens the call.
+    const deadline = deadlineOf(request);
+    const source: SourceFailure = { isFailed: false, error: undefined };
     return new ReadStream(
-      (signal) => this._stream(method, signal, request, messages),
+      (signal) => this._stream(method, signal, request, deadline, kept(messages, source)),
       request.signal,
+      source,
     );
   }
 
@@ -165,19 +222,20 @@ class ConnectChannel implements GrpcChannel {
   }
 
   /**
-   * Opens a streaming call of any kind and gives its answers. A failing source ends the call;
-   * `GrpcClient` fails with the source's own error (it keeps it), as on every provider.
+   * Opens a streaming call of any kind, ending at `deadline`, and gives its answers. A failing
+   * source ends the call; the caller fails with the source's own error, as on every provider.
    */
   private async _stream(
     method: DescMethod,
     signal: AbortSignal | undefined,
     request: GrpcCallRequest,
+    deadline: number,
     messages: AsyncIterable<Message>,
   ): Promise<AsyncIterable<Message>> {
     const response = await this._transport.stream(
       method as DescMethodStreaming,
       signal,
-      request.timeoutMs,
+      timeoutOf(deadline),
       request.metadata,
       messages,
     );

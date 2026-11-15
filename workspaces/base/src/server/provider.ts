@@ -18,6 +18,12 @@ export interface GrpcInbound {
   readonly deadline?: Date;
   /** Aborted when the client cancels or the deadline passes. */
   readonly signal: AbortSignal;
+  /**
+   * Whether the call's W3C `baggage` metadata is read into its context; left out, the gRPC
+   * server's `isBaggageTrusted`. A transport on another port sets its own (gRPC-Web on the HTTP
+   * server takes the HTTP server's).
+   */
+  readonly isBaggageTrusted?: boolean;
 }
 
 /**
@@ -73,6 +79,13 @@ export interface GrpcServerOptions {
    * default, as it shows the whole schema to whoever reaches the port.
    */
   readonly reflection?: boolean;
+  /**
+   * Whether the context fields of a call's W3C `baggage` metadata are taken into its context
+   * (`propagation.fromHeaders`); `false` by default, so a caller cannot set the tenant, the flags
+   * or the locale of a call. Turn it on for an internal server whose callers are other services
+   * of the cluster. The trace context (`traceparent`) is read either way.
+   */
+  readonly isBaggageTrusted?: boolean;
 }
 
 /** Options a gRPC server setup collects, by setup method. */
@@ -126,6 +139,8 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly tls: GrpcTls | undefined;
   /** Whether the server answers the reflection protocol. */
   readonly reflection: boolean;
+  /** Whether the server reads the `baggage` metadata of its callers into their calls. */
+  readonly isBaggageTrusted: boolean;
 
   /**
    * Takes the technology, the name and the options every gRPC server shares.
@@ -155,6 +170,7 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
     }
     this.tls = options.tls;
     this.reflection = options.reflection ?? false;
+    this.isBaggageTrusted = options.isBaggageTrusted ?? false;
   }
 
   /** Serves a service; called for every service before `listen`. */

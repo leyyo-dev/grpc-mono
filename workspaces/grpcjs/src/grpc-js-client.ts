@@ -1,5 +1,4 @@
 import type { ProviderFactory } from '@leyyo/core';
-import { once } from 'node:events';
 import { fromBinary, toBinary, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   GrpcClientProvider,
@@ -58,34 +57,101 @@ function failureOf(error: Partial<ServiceError> | null | undefined): GrpcFailure
   );
 }
 
+/** What the source of a streaming call threw, kept for its caller. */
+interface SourceFailure {
+  isFailed: boolean;
+  error: unknown;
+}
+
+/** Marks a call that ended while its requests were still being sent. */
+const ENDED = Symbol('ended');
+
 /**
- * Sends the messages as they come, waiting when the server is slow; a failing source cancels the
- * call, and `GrpcClient` fails with the source's own error (it keeps it), as on every provider.
+ * Sends the messages as they come, waiting when the server is slow. A call that ends first (the
+ * server answered or failed, the deadline, a cancel) stops the sending at once, also while it
+ * waits for `drain` or for the next message, and gives the source back (its `return()`), so
+ * nothing waits for a 'drain' that never comes. A failing source is kept in `failure`, before the
+ * call is cancelled, so the caller fails with its own error.
  */
-async function pump(call: Outgoing, messages: AsyncIterable<Message>): Promise<void> {
+async function pump(
+  call: Outgoing,
+  messages: AsyncIterable<Message>,
+  failure: SourceFailure,
+): Promise<void> {
+  const iterator = messages[Symbol.asyncIterator]();
+  let onEnd: () => void = () => undefined;
+  const ended = new Promise<typeof ENDED>((resolve) => {
+    onEnd = () => {
+      resolve(ENDED);
+    };
+  });
+  call.once('status', onEnd);
+  call.once('close', onEnd);
   try {
-    for await (const message of messages) {
-      if (!call.write(message)) {
-        await once(call, 'drain');
+    for (;;) {
+      const next = await Promise.race([iterator.next(), ended]);
+      if (next === ENDED) {
+        giveBack(iterator);
+        return;
+      }
+      if (next.done === true) {
+        call.end();
+        return;
+      }
+      if (!call.write(next.value) && (await drained(call, ended)) === ENDED) {
+        giveBack(iterator);
+        return;
       }
     }
-    call.end();
-  } catch {
+  } catch (e) {
+    failure.isFailed = true;
+    failure.error = e;
     call.cancel();
+  } finally {
+    call.removeListener('status', onEnd);
+    call.removeListener('close', onEnd);
+  }
+}
+
+/** Waits for `drain`, or for the end of the call; the listener never stays. */
+async function drained(call: Outgoing, ended: Promise<typeof ENDED>): Promise<unknown> {
+  let onDrain: () => void = () => undefined;
+  const drain = new Promise<void>((resolve) => {
+    onDrain = resolve;
+  });
+  call.once('drain', onDrain);
+  try {
+    return await Promise.race([drain, ended]);
+  } finally {
+    call.removeListener('drain', onDrain);
   }
 }
 
 /**
+ * Gives the source back (its `return()`); never awaited, as a source waiting for its next message
+ * finishes its `return()` only after it.
+ */
+function giveBack(iterator: AsyncIterator<Message>): void {
+  void Promise.resolve(iterator.return?.()).catch(() => undefined);
+}
+
+/**
  * The messages a grpc-js call reads, opened when the iteration starts. Leaving the iteration
- * early cancels the call; an error ends it and is kept as `failure`.
+ * early cancels the call; an error ends it and is kept as `failure`. When the call's own requests
+ * failed (`source`), the iteration throws their error instead.
  */
 class ReadStream implements GrpcStream {
   failure: GrpcFailure | undefined;
   private readonly _open: () =>
     ClientReadableStream<Message> | ClientDuplexStream<Message, Message>;
+  private readonly _source: SourceFailure | undefined;
 
-  constructor(open: () => ClientReadableStream<Message> | ClientDuplexStream<Message, Message>) {
+  constructor(
+    open: () => ClientReadableStream<Message> | ClientDuplexStream<Message, Message>,
+    source?: SourceFailure,
+  ) {
     this._open = open;
+    this._source = source;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Message> {
@@ -105,6 +171,9 @@ class ReadStream implements GrpcStream {
         call.on('error', () => undefined);
         call.cancel();
       }
+    }
+    if (this._source?.isFailed === true) {
+      throw this._source.error;
     }
   }
 }
@@ -151,6 +220,8 @@ class GrpcJsChannel implements GrpcChannel {
   }
 
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream {
+    // Fixed now, not when the iteration opens the call.
+    const options = optionsOf(request);
     return new ReadStream(() => {
       const call = this._client.makeServerStreamRequest<Message, Message>(
         pathOf(method),
@@ -158,19 +229,20 @@ class GrpcJsChannel implements GrpcChannel {
         deserializerOf(method),
         message,
         metadataOf(request),
-        optionsOf(request),
+        options,
       );
       cancelOn(request, call);
       return call;
     });
   }
 
-  clientStream(
+  async clientStream(
     method: DescMethod,
     messages: AsyncIterable<Message>,
     request: GrpcCallRequest,
   ): Promise<GrpcReply> {
-    return new Promise((resolve) => {
+    const source: SourceFailure = { isFailed: false, error: undefined };
+    const reply = await new Promise<GrpcReply>((resolve) => {
       const call = this._client.makeClientStreamRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
@@ -180,8 +252,13 @@ class GrpcJsChannel implements GrpcChannel {
         replyTo(resolve),
       );
       cancelOn(request, call);
-      void pump(call, messages);
+      void pump(call, messages, source);
     });
+    if (source.isFailed) {
+      // Cancelled because the requests failed (kept before the cancel): their own error.
+      throw source.error;
+    }
+    return reply;
   }
 
   bidiStream(
@@ -189,18 +266,21 @@ class GrpcJsChannel implements GrpcChannel {
     messages: AsyncIterable<Message>,
     request: GrpcCallRequest,
   ): GrpcStream {
+    // Fixed now, not when the iteration opens the call.
+    const options = optionsOf(request);
+    const source: SourceFailure = { isFailed: false, error: undefined };
     return new ReadStream(() => {
       const call = this._client.makeBidiStreamRequest<Message, Message>(
         pathOf(method),
         serializerOf(method),
         deserializerOf(method),
         metadataOf(request),
-        optionsOf(request),
+        options,
       );
       cancelOn(request, call);
-      void pump(call, messages);
+      void pump(call, messages, source);
       return call;
-    });
+    }, source);
   }
 
   close(): void {
@@ -232,9 +312,9 @@ function metadataOf(request: GrpcCallRequest): Metadata {
   return metadata;
 }
 
-/** The deadline of the request. */
+/** The deadline of the request: the one `GrpcClient` fixed, else `timeoutMs` from now. */
 function optionsOf(request: GrpcCallRequest): CallOptions {
-  return { deadline: Date.now() + request.timeoutMs };
+  return { deadline: request.deadline ?? Date.now() + request.timeoutMs };
 }
 
 /** Resolves a call that answers once with its answer or its failure. */

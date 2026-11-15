@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { provider, testResets } from '@leyyo/core';
-import { grpcServer } from '@leyyo/grpc';
+import { grpcMetrics, grpcServer } from '@leyyo/grpc';
 // The suite's controller of SuiteService joins every server this file starts.
 import { SuiteService } from '@leyyo/grpc/testing';
 import { ConnectServerProvider } from '@leyyo/grpc-connect';
@@ -11,6 +11,7 @@ import {
   MemoryHttpProvider,
   type HttpProviderRoute,
   type HttpReply,
+  type HttpServerOptions,
 } from '@leyyo/server';
 
 afterEach(async () => {
@@ -134,6 +135,139 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
     const padded = frame(0, new Uint8Array([...big, ...new Uint8Array(100)]));
     const refused = await call('GetOrder', padded);
+    const text = new TextDecoder().decode(
+      (refused.body as Uint8Array | undefined) ?? new Uint8Array(),
+    );
+    expect(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1]).toBe('8');
+  });
+});
+
+/**
+ * Starts the servers like `start`, with these options of the HTTP server, and gives a way to call
+ * the route of gRPC-Web as the HTTP server does, without reading the answer to its end.
+ */
+async function startRoute(
+  http: HttpServerOptions = {},
+): Promise<
+  (method: string, body: Uint8Array, headers?: Record<string, string>) => Promise<HttpReply>
+> {
+  const routes: HttpProviderRoute[] = [];
+  const addRoute = httpServer.addRoute.bind(httpServer);
+  vi.spyOn(httpServer, 'addRoute').mockImplementation((route) => {
+    routes.push(route);
+    addRoute(route);
+  });
+  MemoryHttpProvider.create()
+    .http({ contextPath: 'orders-api', ...http })
+    .attach();
+  ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
+  grpcWeb.mount();
+  grpcServer.mount();
+  await grpcServer.listen();
+  return (method, body, headers = {}) => {
+    const [route] = routes;
+    if (route === undefined) {
+      return Promise.reject(new Error('the route of gRPC-Web is not mounted'));
+    }
+    return route.handle({
+      method: 'POST',
+      path: `/orders-api/grpc-web/${SuiteService.typeName}/${method}`,
+      params: { service: SuiteService.typeName, method },
+      query: {},
+      headers: { 'content-type': 'application/grpc-web+proto', ...headers },
+      body,
+      files: {},
+    });
+  };
+}
+
+/** Settles with `promise`, or rejects after `ms`: a call that never answers fails the test. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) => {
+      setTimeout(() => {
+        reject(new Error(`no answer within ${String(ms)} ms`));
+      }, ms);
+    }),
+  ]);
+}
+
+const watch = SuiteService.method.watch;
+const trace = SuiteService.method.trace;
+
+describe('[1.3] gRPC-Web streams and guards', () => {
+  it('[1.3.1] a server stream sends its frames before it ends and stops when the client leaves', async () => {
+    const handled = vi.spyOn(grpcMetrics, 'handled');
+    const call = await startRoute();
+    // An endless stream: count 0 sends a message every 20 ms until the call ends.
+    const reply = await within(
+      call(
+        'Watch',
+        frame(0, toBinary(watch.input, create(watch.input, { orderId: 4n, count: 0 }))),
+      ),
+      2_000,
+    );
+    expect(reply.status).toBe(200);
+    expect(reply.stream?.contentType).toBe('application/grpc-web+proto');
+    const chunks = reply.stream?.chunks[Symbol.asyncIterator]();
+    let read = new Uint8Array();
+    while (framesOf(read).filter((f) => f.flag === 0).length < 2) {
+      const next = await within(chunks?.next() ?? Promise.reject(new Error('no stream')), 2_000);
+      expect(next.done).toBe(false);
+      read = new Uint8Array([...read, ...(next.value as Uint8Array)]);
+    }
+    const [first] = framesOf(read);
+    expect(fromBinary(watch.output, first?.bytes ?? new Uint8Array()).id).toBe(4n);
+    // The client goes away: the HTTP server ends the frames (Readable.from → return()).
+    await chunks?.return?.();
+    await expect.poll(() => handled.mock.calls.some(([, method]) => method === 'Watch')).toBe(true);
+  });
+
+  it('[1.3.2] a mount after a close serves the new routes, also when as many as before', async () => {
+    const call = await startRoute();
+    const getOrderBody = frame(
+      0,
+      toBinary(getOrder.input, create(getOrder.input, { orderId: 7n })),
+    );
+    expect((await call('GetOrder', getOrderBody)).status).toBe(200);
+    await grpcServer.close();
+    grpcServer.mount();
+    const [route] = grpcServer.routes;
+    expect(route).toBeDefined();
+    if (route === undefined) {
+      return;
+    }
+    const handle = vi.spyOn(route, 'handle');
+    expect((await call('GetOrder', getOrderBody)).status).toBe(200);
+    expect(handle).toHaveBeenCalled();
+  });
+
+  it("[1.3.3] the caller's baggage is read only when the HTTP server trusts its callers", async () => {
+    const tenantOf = (reply: HttpReply): string | undefined => {
+      const [message] = framesOf(reply.body as Uint8Array);
+      return fromBinary(trace.output, message?.bytes ?? new Uint8Array()).metadata['suite-tenant'];
+    };
+    const body = frame(0, toBinary(trace.input, create(trace.input, {})));
+    const baggage = { baggage: 'leyyo.grpc.suite.Tenant.tenantId=%22t-w%22' };
+    const untrusted = await startRoute();
+    expect(tenantOf(await untrusted('Trace', body, baggage))).toBe('');
+    await grpcServer.close();
+    await testResets.$testRun();
+    provider.$testClear('grpc-server');
+    provider.$testClear('http-server');
+    vi.restoreAllMocks();
+    const trusted = await startRoute({ isBaggageTrusted: true });
+    expect(tenantOf(await trusted('Trace', body, baggage))).toBe('t-w');
+  });
+
+  it('[1.3.4] a request is read within the body limit of the HTTP server when it is smaller', async () => {
+    const call = await startRoute({ bodyLimitBytes: 64 });
+    const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
+    const refused = await call(
+      'GetOrder',
+      frame(0, new Uint8Array([...big, ...new Uint8Array(100)])),
+    );
     const text = new TextDecoder().decode(
       (refused.body as Uint8Array | undefined) ?? new Uint8Array(),
     );
