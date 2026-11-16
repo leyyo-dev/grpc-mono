@@ -30,11 +30,21 @@ export interface GrpcInbound {
 /**
  * What the server answers a call with: the answer of a unary or client-streaming method, the
  * messages of a server-streaming or bidi one (written as they come; `failure` ends the call with
- * an error after them), or the failure.
+ * an error after them), or the failure. `metadata` are the response headers a provider sends
+ * before the first message (keys in lower case): `content-language` of a call that set a
+ * language of its own.
  */
 export type GrpcOutcome =
-  | { readonly ok: true; readonly message: Message }
-  | { readonly ok: true; readonly stream: GrpcStream }
+  | {
+      readonly ok: true;
+      readonly message: Message;
+      readonly metadata?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly ok: true;
+      readonly stream: GrpcStream;
+      readonly metadata?: Readonly<Record<string, string>>;
+    }
   | { readonly ok: false; readonly failure: GrpcFailure };
 
 /** A service as a provider serves it: its methods that have a handler, and how to answer. */
@@ -54,7 +64,7 @@ export interface GrpcAddress {
 
 /** Leyyo options of every gRPC server (`.grpc(...)`). */
 export interface GrpcServerOptions {
-  /** 50051 by default; 0 picks a free port. */
+  /** 50052 by default; 0 picks a free port. */
   readonly port?: number;
   /** `0.0.0.0` by default. */
   readonly host?: string;
@@ -116,7 +126,7 @@ function positive(option: string, value: number | undefined, min = 1): number | 
         option,
         value,
         hint: `${option} is a whole number of at least ${String(min)} (ports, byte limits and milliseconds have no fractions).`,
-        fix: `Give ${option} as a whole number in .grpc({ ${option}: ... }) of the server setup, e.g. GrpcJsServerProvider.create().grpc({ port: 50051 }), or leave it out for the default.`,
+        fix: `Give ${option} as a whole number in .grpc({ ${option}: ... }) of the server setup, e.g. GrpcJsServerProvider.create().grpc({ port: 50052 }), or leave it out for the default.`,
       },
     );
   }
@@ -149,13 +159,13 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
    */
   protected constructor(tech: string, name: string | undefined, options: GrpcServerOptions = {}) {
     super(tech, name);
-    const port = positive('port', options.port, 0) ?? 50051;
+    const port = positive('port', options.port, 0) ?? 50052;
     if (port > 65535) {
       throw new DeveloperError('leyyo.grpc.invalid-options', 'port must be at most 65535', {
         option: 'port',
         value: port,
         hint: 'A TCP port is 0 to 65535; 0 lets the system pick a free one.',
-        fix: 'Give a port from 0 to 65535: GrpcJsServerProvider.create().grpc({ port: 50051 }), or leave port out for 50051.',
+        fix: 'Give a port from 0 to 65535: GrpcJsServerProvider.create().grpc({ port: 50052 }), or leave port out for 50052.',
       });
     }
     this.port = port;

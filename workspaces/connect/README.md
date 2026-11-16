@@ -26,7 +26,7 @@ Connect-ES serves the controllers of `@leyyo/grpc` on a port of its own (gRPC, g
 Connect protocol over HTTP/2) and sends the calls of its clients over gRPC.
 
 ```ts
-ConnectServerProvider.create().connect({ grpcWeb: false }).grpc({ port: 50051 }).attach();
+ConnectServerProvider.create().connect({ grpcWeb: false }).grpc({ port: 50052 }).attach();
 ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
 ```
 

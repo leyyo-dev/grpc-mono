@@ -14,10 +14,11 @@ import {
   provider,
   ServiceUnavailableError,
 } from '@leyyo/core';
+import http2 from 'node:http2';
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   OrderSchema,
   OrderStatus,
@@ -42,7 +43,7 @@ import { GrpcClientCanceledError } from '../client/errors/grpc-client-canceled.e
 import { GrpcClientNetworkError } from '../client/errors/grpc-client-network.error.ts';
 import { GrpcClientTimeoutError } from '../client/errors/grpc-client-timeout.error.ts';
 import { GrpcClientProvider, type GrpcClientOptions } from '../client/provider.ts';
-import type { GrpcServerOptions, GrpcServerProvider } from '../server/provider.ts';
+import { GrpcServerProvider, type GrpcServerOptions } from '../server/provider.ts';
 import { grpcCall } from '../server/grpc-call.ctx.ts';
 import { grpcHealth, type HealthReporter } from '../server/health.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
@@ -521,6 +522,28 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(await tenantOf(false), '');
     });
 
+    test(`${id(1, 24)} a call that set a language names it in the content-language response header`, async () => {
+      const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
+      const method = SuiteService.method.getOrder;
+      const metadataOf = async (
+        metadata: Readonly<Record<string, string>>,
+      ): Promise<Readonly<Record<string, string>> | undefined> => {
+        const outcome = await route?.handle(method, {
+          message: create(method.input, { orderId: 7n }),
+          metadata,
+          signal: new AbortController().signal,
+        });
+        assert.ok(outcome?.ok === true);
+        return outcome.metadata;
+      };
+      testMatch.same(await metadataOf({ 'accept-language': 'tr' }), { 'content-language': 'tr' });
+      // Nothing asked: the call has no language of its own, its answer names none.
+      assert.equal(await metadataOf({}), undefined);
+      // On the wire, before the message.
+      testMatch.same(await rawHeaderOf(target, 'tr'), 'tr');
+      assert.equal(await rawHeaderOf(target, undefined), undefined);
+    });
+
     test(`${id(1, 23)} a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
       const stream = client.callServerStream(
         'watch',
@@ -537,6 +560,21 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       await assert.rejects(read(), GrpcClientTimeoutError);
       // About 100 ms left of the 400 when the iteration starts; never a fresh 400.
       assert.ok(performance.now() - startedAt < 250);
+    });
+
+    test(`${id(1, 25)} a second listen gets the address of the first; the provider never binds twice`, async () => {
+      const server = provider.find(GrpcServerProvider);
+      assert.ok(server !== undefined);
+      const listened = vi.spyOn(server, 'listen');
+      try {
+        const [first, second] = await Promise.all([grpcServer.listen(), grpcServer.listen()]);
+        assert.equal(listened.mock.calls.length, 0);
+        assert.equal(first?.port, Number(target.split(':')[1]));
+        assert.equal(second, first);
+        assert.equal((await client.call('getOrder', { orderId: 7n })).id, 7n);
+      } finally {
+        listened.mockRestore();
+      }
     });
   });
   describe(`${id(2)} the health protocol, grpc.health.v1`, () => {
@@ -609,5 +647,40 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
         break;
       }
     });
+  });
+}
+
+/**
+ * The `content-language` response header of a plain `getOrder` call over HTTP/2, written by
+ * hand, as any gRPC client of another language reads it.
+ */
+function rawHeaderOf(target: string, language: string | undefined): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const session = http2.connect(`http://${target}`);
+    session.on('error', reject);
+    const method = SuiteService.method.getOrder;
+    const bytes = toBinary(method.input, create(method.input, { orderId: 7n }));
+    const frame = new Uint8Array(5 + bytes.length);
+    new DataView(frame.buffer).setUint32(1, bytes.length);
+    frame.set(bytes, 5);
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': `/${SuiteService.typeName}/${method.name}`,
+      'content-type': 'application/grpc',
+      te: 'trailers',
+      ...(language === undefined ? {} : { 'accept-language': language }),
+    });
+    let header: string | undefined;
+    stream.on('response', (headers) => {
+      const value: unknown = headers['content-language'];
+      header = typeof value === 'string' ? value : undefined;
+    });
+    stream.on('error', reject);
+    stream.resume();
+    stream.on('close', () => {
+      session.close();
+      resolve(header);
+    });
+    stream.end(frame);
   });
 }

@@ -64,7 +64,7 @@ export interface GrpcClientConfig {
   /**
    * The name of the service this client calls (`order-service`), reported as `remote` of its call
    * endpoints. Without it, the first label of the target's host when the host is a name
-   * (`order-service` from `order-service.orders.svc.cluster.local:50051`); none for an IP address
+   * (`order-service` from `order-service.orders.svc.cluster.local:50052`); none for an IP address
    * or `localhost`.
    */
   readonly remote?: string;
@@ -199,7 +199,7 @@ function checkMetadata(metadata: Readonly<Record<string, string>> | undefined): 
 
 /**
  * Calls one target service: `GrpcClient.create('orders').service(OrderService)
- * .target('orders-service:50051').attach()`, then `client.call('getOrder', { orderId })`. Sends
+ * .target('orders-service:50052').attach()`, then `client.call('getOrder', { orderId })`. Sends
  * through the provider of the `grpc-client` area, adds the correlation id and the deadline, and
  * turns a failed call into the error the service answered (by its name), or into the HTTP error
  * class of its status.
@@ -388,7 +388,7 @@ export class GrpcClient<S extends DescService = DescService> {
 
   /**
    * The first DNS label of the target's host (`order-service` from
-   * `order-service.orders.svc.cluster.local:50051`); `undefined` for an IP address or `localhost`.
+   * `order-service.orders.svc.cluster.local:50052`); `undefined` for an IP address or `localhost`.
    */
   private _remoteOf(target: string): string | undefined {
     if (target.startsWith('[')) {
@@ -444,7 +444,7 @@ export class GrpcClient<S extends DescService = DescService> {
         {
           client: this.name,
           hint: 'Every gRPC call carries a deadline, so a call never hangs; it is taken from the call, then the client, then the provider of the grpc-client area.',
-          fix: `Give it at one of the levels:\nclient.call('getOrder', input, { timeoutMs: 5_000 })\nGrpcClient.create('${this.name}').service(OrderService).target('orders-service:50051').options({ timeoutMs: 5_000 })\nGrpcJsClientProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)`,
+          fix: `Give it at one of the levels:\nclient.call('getOrder', input, { timeoutMs: 5_000 })\nGrpcClient.create('${this.name}').service(OrderService).target('orders-service:50052').options({ timeoutMs: 5_000 })\nGrpcJsClientProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)`,
         },
       );
     }
@@ -614,7 +614,7 @@ class GrpcClientPoolImpl implements GrpcClientPool {
       throw new DeveloperError('leyyo.grpc.client.not-found', 'No gRPC client of this name', {
         name,
         hint: 'grpcClients holds the clients the application set up with GrpcClient.create(...); a package that is given a client by name looks it up there.',
-        fix: `Set up a client with that name at the start of the application:\nGrpcClient.create(${name === 'main' ? '' : `'${name}'`}).service(OrderService).target('orders-service:50051');\nor pass the name of a client that is set up.`,
+        fix: `Set up a client with that name at the start of the application:\nGrpcClient.create(${name === 'main' ? '' : `'${name}'`}).service(OrderService).target('orders-service:50052');\nor pass the name of a client that is set up.`,
       });
     }
     return found;
@@ -753,7 +753,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     return this as unknown as GrpcTargetSetup<T>;
   }
 
-  /** `host:port` of the target service, e.g. `orders-service:50051`. */
+  /** `host:port` of the target service, e.g. `orders-service:50052`. */
   target(target: string): this {
     this._once('target', this._target);
     this._target = target;
@@ -794,18 +794,18 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
         {
           name: this._name ?? 'main',
           hint: 'A client calls the methods of one generated service on one target, so both are needed to create it.',
-          fix: `Give both on the setup: GrpcClient.create(${this._name === undefined ? '' : `'${this._name}'`}).service(OrderService).target('orders-service:50051'), the target from the config of the environment.`,
+          fix: `Give both on the setup: GrpcClient.create(${this._name === undefined ? '' : `'${this._name}'`}).service(OrderService).target('orders-service:50052'), the target from the config of the environment.`,
         },
       );
     }
     if (!TARGET.test(this._target)) {
       throw new DeveloperError(
         'leyyo.grpc.client.invalid-target',
-        `The target is host:port, e.g. 'orders-service:50051': '${this._target}'`,
+        `The target is host:port, e.g. 'orders-service:50052': '${this._target}'`,
         {
           target: this._target,
           hint: 'The channel is opened to host:port (an IPv6 host in brackets); a scheme, a path or a missing port cannot be dialed.',
-          fix: "Give the target without a scheme or a path: .target('orders-service:50051') or .target('[::1]:50051'), e.g. from the config of the environment.",
+          fix: "Give the target without a scheme or a path: .target('orders-service:50052') or .target('[::1]:50052'), e.g. from the config of the environment.",
         },
       );
     }

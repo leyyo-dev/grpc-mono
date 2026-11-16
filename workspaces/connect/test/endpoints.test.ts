@@ -145,7 +145,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       client({ timeoutMs: 5_000 });
       GrpcClient.create('billing')
         .service(SuiteService)
-        .target('billing.internal:50051')
+        .target('billing.internal:50052')
         .options({ remote: 'billing-service' })
         .attach();
       const remotes = remotesOf('billing');
@@ -157,11 +157,11 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       client({ timeoutMs: 5_000 });
       const cluster = GrpcClient.create('cluster')
         .service(SuiteService)
-        .target('order-service.orders.svc.cluster.local:50051')
+        .target('order-service.orders.svc.cluster.local:50052')
         .attach();
       const short = GrpcClient.create('short')
         .service(SuiteService)
-        .target('order-service:50051')
+        .target('order-service:50052')
         .attach();
       assert.equal(cluster.remote, 'order-service');
       assert.equal(short.remote, 'order-service');
@@ -171,7 +171,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
 
     test(`[7.${String(suite)}.6] an IP address or localhost gives no remote`, () => {
       client({ timeoutMs: 5_000 });
-      const targets = ['127.0.0.1:50051', 'localhost:50051', '[::1]:50051'];
+      const targets = ['127.0.0.1:50052', 'localhost:50052', '[::1]:50052'];
       for (const [i, target] of targets.entries()) {
         const made = GrpcClient.create(`local-${String(i)}`)
           .service(SuiteService)

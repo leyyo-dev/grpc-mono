@@ -114,7 +114,7 @@ class FakeClientProvider extends GrpcClientProvider<undefined> {
 
 function attached(): GrpcClient<typeof SuiteService> {
   FakeClientProvider.create().client({ timeoutMs: 5_000 }).attach();
-  return GrpcClient.create('fake').service(SuiteService).target('orders:50051').attach();
+  return GrpcClient.create('fake').service(SuiteService).target('orders:50052').attach();
 }
 
 afterEach(() => {

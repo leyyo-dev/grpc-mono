@@ -413,6 +413,17 @@ function localeOf(): string | undefined {
 }
 
 /**
+ * The response headers of a successful call: `content-language`, the locale of a call that set a
+ * language of its own (`callLanguage.given`: the caller middleware found one in
+ * `accept-language`), whose texts its answer carries; none otherwise. The rule every Leyyo
+ * transport follows for `Content-Language`; a failure names its locale in its
+ * `google.rpc.LocalizedMessage` instead.
+ */
+function metadataOf(): Readonly<Record<string, string>> | undefined {
+  return callLanguage.given === undefined ? undefined : { 'content-language': callLanguage.locale };
+}
+
+/**
  * The gRPC side of the application: at startup it finds the controllers, compiles their handlers
  * once and hands their services to the `grpc-server` provider; for each call it opens the context,
  * runs the handler and turns its answer, its messages or its error into the reply.
@@ -422,6 +433,8 @@ export class GrpcServer {
   private _served = new Map<string, Served>();
   private _routes: GrpcServiceRoute[] = [];
   private _address: GrpcAddress | undefined;
+  /** The start of the provider, while it runs or once it listens; see `listen`. */
+  private _listening: Promise<GrpcAddress> | undefined;
   // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
   private _closing = new AbortController();
 
@@ -462,7 +475,7 @@ export class GrpcServer {
           {
             controllers: controllers.map((c) => c.name),
             hint: 'Controllers are served by the provider of the grpc-server area (grpc-js or Connect); without one nothing listens.',
-            fix: 'Install a provider package and set it up once at the start of the application:\nGrpcJsServerProvider.create().grpc({ port: 50051 }).attach(); (@leyyo/grpc-grpcjs)\nConnectServerProvider.create().grpc({ port: 50051 }).attach(); (@leyyo/grpc-connect)',
+            fix: 'Install a provider package and set it up once at the start of the application:\nGrpcJsServerProvider.create().grpc({ port: 50052 }).attach(); (@leyyo/grpc-grpcjs)\nConnectServerProvider.create().grpc({ port: 50052 }).attach(); (@leyyo/grpc-connect)',
           },
         );
       }
@@ -574,14 +587,34 @@ export class GrpcServer {
     return server;
   }
 
-  /** Starts listening, once mounted; `undefined` without a provider. */
-  async listen(): Promise<GrpcAddress | undefined> {
-    if (this._provider === undefined) {
-      return undefined;
+  /**
+   * Starts listening, once mounted; `undefined` without a provider. The provider listens once: a
+   * second call while it starts, or after it listens, gets the same start; a failed start is
+   * forgotten, so the next call tries again.
+   */
+  listen(): Promise<GrpcAddress | undefined> {
+    const server = this._provider;
+    if (server === undefined) {
+      return Promise.resolve(undefined);
     }
-    this._address = await this._provider.listen();
-    logger.named('leyyo.grpc.GrpcServer').info('grpc server listening', { ...this._address });
-    return this._address;
+    if (this._listening !== undefined) {
+      return this._listening;
+    }
+    const listening = server.listen().then(
+      (address) => {
+        this._address = address;
+        logger.named('leyyo.grpc.GrpcServer').info('grpc server listening', { ...address });
+        return address;
+      },
+      (e: unknown) => {
+        if (this._listening === listening) {
+          this._listening = undefined;
+        }
+        throw e;
+      },
+    );
+    this._listening = listening;
+    return listening;
   }
 
   /**
@@ -591,6 +624,10 @@ export class GrpcServer {
    */
   async close(): Promise<void> {
     this._closing.abort();
+    // A start still under way is waited for first, so the server it opens is closed too.
+    const listening = this._listening;
+    this._listening = undefined;
+    await listening?.catch(() => undefined);
     await this._provider?.close();
     this._provider = undefined;
     this._address = undefined;
@@ -604,6 +641,7 @@ export class GrpcServer {
   $testReset(): void {
     this._closing = new AbortController();
     this._provider = undefined;
+    this._listening = undefined;
     this._served = new Map();
     this._routes = [];
     this._address = undefined;
@@ -772,11 +810,13 @@ export class GrpcServer {
         ),
       );
     }
+    const metadata = metadataOf();
     if (stream !== undefined) {
       const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;
       return {
         ok: true,
         stream: new OutputStream(stream, method, inbound.signal, within, handled, view),
+        ...(metadata === undefined ? {} : { metadata }),
       };
     }
     try {
@@ -786,6 +826,7 @@ export class GrpcServer {
           view === undefined
             ? messageTool.restore(method.output, result.body)
             : view.fromPlain(method.output, result.body),
+        ...(metadata === undefined ? {} : { metadata }),
       };
     } catch (e) {
       return this._failed(e);

@@ -279,4 +279,17 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     );
     assert.equal(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1], '8');
   });
+
+  test('[1.3.5] a call that set a language names it in Content-Language; one without names none', async () => {
+    const http = await start();
+    const ask = (headers: Record<string, string>): Promise<HttpReply> =>
+      http.inject({
+        method: 'POST',
+        path: `/orders-api/grpc-web/${SuiteService.typeName}/GetOrder`,
+        headers: { 'content-type': 'application/grpc-web+proto', ...headers },
+        body: frame(0, toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }))),
+      });
+    assert.equal((await ask({ 'accept-language': 'tr' })).headers['content-language'], 'tr');
+    assert.equal((await ask({})).headers['content-language'], undefined);
+  });
 });

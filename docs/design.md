@@ -27,7 +27,8 @@ their base package and their providers. Decided on 2026-11-06.
 
 gRPC needs HTTP/2; the `http-server` area runs on `node:http` (HTTP/1.1). The `grpc-server` area
 therefore listens on a port of its own and does not require `http-server`; a service may run
-both, on two ports (8040 for HTTP, 50051 for gRPC by default).
+both, on two ports (8040 for HTTP, 50052 for gRPC by default; 50051, gRPC's usual port, was the
+default until 2026-11-16 and is taken by the local Weaviate container).
 
 ## Proto-first
 
@@ -53,11 +54,11 @@ TypeScript code.
 ```ts
 GrpcJsServerProvider.create()
   .grpcJs({ 'grpc.max_concurrent_streams': 100 })
-  .grpc({ port: 50051 })
+  .grpc({ port: 50052 })
   .attach();
 GrpcJsClientProvider.create().grpcJs({}).client({ timeoutMs: 5_000 }).attach();
 // or
-ConnectServerProvider.create().connect({}).grpc({ port: 50051 }).attach();
+ConnectServerProvider.create().connect({}).grpc({ port: 50052 }).attach();
 ConnectClientProvider.create().connect({}).client({ timeoutMs: 5_000 }).attach();
 ```
 
@@ -68,7 +69,7 @@ Leyyo options of `.grpc(...)`, the same type for every server provider:
 
 | Option                   | Default   | Meaning                                      |
 | ------------------------ | --------- | -------------------------------------------- |
-| `port`                   | 50051     | 0 picks a free port                          |
+| `port`                   | 50052     | 0 picks a free port                          |
 | `host`                   | `0.0.0.0` |                                              |
 | `maxReceiveMessageBytes` | 4 MB      | a larger message is `RESOURCE_EXHAUSTED`     |
 | `maxSendMessageBytes`    | 4 MB      |                                              |
@@ -150,7 +151,7 @@ the `grpcClients` pool by name (prv.6.4):
 ```ts
 const orders = GrpcClient.create('orders')
   .service(OrderService)
-  .target('orders-service:50051')
+  .target('orders-service:50052')
   .options({ timeoutMs: 3_000, metadata: { 'client-name': 'billing' } })
   .attach();
 const order = await orders.call('createOrder', input, { signal });

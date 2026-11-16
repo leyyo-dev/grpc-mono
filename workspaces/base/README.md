@@ -32,13 +32,13 @@ export class OrderGrpc {
   async *watch(input: WatchRequest): AsyncIterable<MessageInitShape<typeof OrderSchema>> { ... }
 }
 
-const orders = GrpcClient.create('orders').service(OrderService).target('orders:50051').attach();
+const orders = GrpcClient.create('orders').service(OrderService).target('orders:50052').attach();
 const order = await orders.call('getOrder', { orderId: 7n });
 for await (const changed of orders.callServerStream('watchOrders', { userId })) { ... }
 ```
 
 `GrpcServerHost` mounts the controllers and listens when the application gets ready, and waits
-for the running calls when it drains. Errors travel by their name, as a `google.rpc.ErrorInfo`; with error texts their message is in the call's language (set by `@CallerLanguage` from the metadata) and a `google.rpc.LocalizedMessage` names its locale (`grpcStatus.localeOf(failure)`), as `Content-Language` does on HTTP: `callLanguage.locale`, the tag the language policy of leyyo/core accepted (`pt` by default, `pt-BR` once `@leyyo/i18n-locale` is attached). Every call writes its call fields
+for the running calls when it drains. Errors travel by their name, as a `google.rpc.ErrorInfo`; with error texts their message is in the call's language (set by `@CallerLanguage` from the metadata) and a `google.rpc.LocalizedMessage` names its locale (`grpcStatus.localeOf(failure)`), as `Content-Language` does on HTTP: `callLanguage.locale`, the tag the language policy of leyyo/core accepted (`pt` by default, `pt-BR` once `@leyyo/i18n-locale` is attached). This is the rule every Leyyo transport follows for `Content-Language`: it names the locale of the texts an answer carries and is given only when there are such texts. A failure names it in its `LocalizedMessage` when the process has error texts and the error is public (never a hidden `InternalError`); the answer of a call that set a language of its own (`callLanguage.given`) names it in the `content-language` response header, sent before the first message (unary, client- and server-streaming calls, gRPC-Web too; a bidi method served `each` runs every request in a context of its own and names none). A call whose caller asked for nothing the service speaks names none. Every call writes its call fields
 (`grpcCall`: service, method, type, status) into the context. Its text metadata and the client's
 address (without the port; Connect gives none) are also `CALL_REQUEST` of `@leyyo/core`, so
 `@Authenticate` of `@leyyo/security` and the caller middleware read them as on HTTP
@@ -48,10 +48,20 @@ call, and it is cancelled with it; the deadline is fixed when the call is made, 
 iterated later keeps it. A failed call throws the error the service answered when its
 class is known here and fits the gRPC status, else the error of the status; a client or bidi
 stream whose `inputs` throw fails with that error as it is. `close()` of `grpcServer` forgets the
-handlers, so a later `mount` starts anew. A code-first `date` that is no valid date is
+handlers, so a later `mount` starts anew. `listen()` of `grpcServer` starts the provider once: a
+second call while it starts, or after it listens, gets the same address (the port is never bound
+twice), a failed start is tried again by the next call, and `close()` waits for a start still
+under way, so the server it opens is closed too. A code-first `date` that is no valid date is
 `TimestampInvalidError` (400, `INVALID_ARGUMENT`).
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
+
+## Breaking: default port 50052
+
+The server listens on 50052 when `.grpc({ port })` is left out (2026-11-16; before 50051, which the
+local Weaviate container takes). A server and the clients that relied on the default move
+together: the targets of such clients (`orders-service:50051`) and the Kubernetes probes become
+`:50052`. A server with an explicit port is not affected.
 
 ## A contract of another .proto
 
@@ -128,7 +138,7 @@ test('[1.1.1] the .proto of OrderApi is up to date', async () => {
   the numbers to `@GrpcApi` once it is written; a contract served without numbers is the developer
   error `leyyo.grpc.contract.no-numbers`.
 - A client of the contract sends and gets DTO data: `GrpcClient.create('orders').contract(OrderApi)
-.target('orders-service:50051').attach()`, then `orders.asContract(OrderApi).getOrder(dto)`, or
+.target('orders-service:50052').attach()`, then `orders.asContract(OrderApi).getOrder(dto)`, or
   `orders.call('getOrder', dto)`. A stream method gives an `AsyncIterable`.
 
 ## Slow calls
@@ -186,9 +196,9 @@ looks at the status every 5 s until then.
 
 ```yaml
 readinessProbe:
-  grpc: { port: 50051 }
+  grpc: { port: 50052 }
 livenessProbe:
-  grpc: { port: 50051 }
+  grpc: { port: 50052 }
 ```
 
 When the application has imported `@leyyo/app-infra`, `GrpcServerHost` gives the health service
@@ -210,7 +220,7 @@ are not counted.
 
 `.grpc({ reflection: true })` serves the standard reflection protocol (`grpc.reflection.v1` and
 the older `v1alpha`), so `grpcurl` and Postman list the services and read their schemas without
-the `.proto` files: `grpcurl -plaintext localhost:50051 list`. It is off by default, as it shows
+the `.proto` files: `grpcurl -plaintext localhost:50052 list`. It is off by default, as it shows
 the whole schema to whoever reaches the port; turn it on where only people of the team reach it.
 Extensions (proto2) are not reflected.
 
@@ -238,7 +248,7 @@ application draws who calls whom. The target is always the method's template,
   start when the provider comes later (`role: 'client'`, `source`: the client's name).
 - `remote` of a client's endpoints is the service it calls: the `remote` option
   (`.options({ remote: 'order-service' })`), or else the first label of the target's host when the
-  host is a name (`order-service` from `order-service.orders.svc.cluster.local:50051` or
-  `order-service:50051`). An IP address or `localhost` names no service, so `remote` is left out.
+  host is a name (`order-service` from `order-service.orders.svc.cluster.local:50052` or
+  `order-service:50052`). An IP address or `localhost` names no service, so `remote` is left out.
 - The first call a method serves or makes reports it as observed; every call after it is one
   boolean write. Metadata only: counts and durations are in the metrics.

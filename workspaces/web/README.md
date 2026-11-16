@@ -40,7 +40,9 @@ import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at boot
   `x-grpc-web`, `x-user-agent` and `grpc-timeout`, and expose `grpc-status` and `grpc-message`.
 - A server-streaming method sends its frames as they come (a chunked answer), the trailers frame
   last; an endless stream answers from its first message and holds nothing in memory. A client
-  that goes away (the HTTP server stops writing) aborts the handler's signal at once.
+  that goes away (the HTTP server stops writing) aborts the handler's signal at once, and one
+  that stops reading is cut after `streamWriteStallMs` of the HTTP server (60 seconds by default,
+  `SERVER_STREAM_WRITE_STALL_MS`), which stops the handler too.
   Client-streaming and bidi methods have no form in gRPC-Web. On a function platform or through
   `httpServer.dispatch` the answer is read to its end, as every stream of `@leyyo/server` there.
 - The message limits of the gRPC server provider hold here too (`maxReceiveMessageBytes`,

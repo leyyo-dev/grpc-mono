@@ -94,6 +94,7 @@ class ConnectServicesImpl implements ConnectServices {
     if (!outcome.ok) {
       throw errorOf(outcome.failure);
     }
+    setHeaders(context, outcome.metadata);
     if ('message' in outcome) {
       return outcome.message;
     }
@@ -121,6 +122,7 @@ class ConnectServicesImpl implements ConnectServices {
     if (!outcome.ok) {
       throw errorOf(outcome.failure);
     }
+    setHeaders(context, outcome.metadata);
     if ('message' in outcome) {
       yield outcome.message;
       return;
@@ -129,6 +131,16 @@ class ConnectServicesImpl implements ConnectServices {
     if (outcome.stream.failure !== undefined) {
       throw errorOf(outcome.stream.failure);
     }
+  }
+}
+
+/** Sets the response headers of a call, when it has some; Connect sends them first. */
+function setHeaders(
+  context: HandlerContext,
+  metadata: Readonly<Record<string, string>> | undefined,
+): void {
+  for (const [key, value] of Object.entries(metadata ?? {})) {
+    context.responseHeader.set(key, value);
   }
 }
 

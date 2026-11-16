@@ -28,7 +28,7 @@
 of its clients.
 
 ```ts
-GrpcJsServerProvider.create().grpc({ port: 50051 }).attach();
+GrpcJsServerProvider.create().grpc({ port: 50052 }).attach();
 GrpcJsClientProvider.create().client({ timeoutMs: 5_000 }).attach();
 ```
 

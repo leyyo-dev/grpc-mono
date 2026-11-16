@@ -101,7 +101,7 @@ function definitionOf(method: DescMethod): MethodDefinition<Message, Message> {
 
 /**
  * Serves the controllers of `@leyyo/grpc` with grpc-js, on a port of its own:
- * `GrpcJsServerProvider.create().grpcJs({ 'grpc.keepalive_time_ms': 30_000 }).grpc({ port: 50051 }).attach()`.
+ * `GrpcJsServerProvider.create().grpcJs({ 'grpc.keepalive_time_ms': 30_000 }).grpc({ port: 50052 }).attach()`.
  * `native` is the grpc-js server.
  */
 export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
@@ -237,7 +237,10 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     const outcome = await route.handle(method, inboundOf(call, input));
     if (!outcome.ok) {
       callback(endStatusOf(outcome.failure));
-    } else if ('message' in outcome) {
+      return;
+    }
+    sendMetadata(call, outcome.metadata);
+    if ('message' in outcome) {
       callback(null, outcome.message);
     } else {
       callback(null, await lastOf(outcome.stream));
@@ -284,6 +287,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
       call.emit('error', endStatusOf(outcome.failure));
       return;
     }
+    sendMetadata(call, outcome.metadata);
     if ('message' in outcome) {
       call.write(outcome.message);
       call.end();
@@ -308,6 +312,21 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
       call.emit('error', endStatusOf(outcome.stream.failure));
     }
   }
+}
+
+/** Sends the response headers of a call before its first message, when it has some. */
+function sendMetadata(
+  call: AnyServerCall,
+  metadata: Readonly<Record<string, string>> | undefined,
+): void {
+  if (metadata === undefined) {
+    return;
+  }
+  const headers = new Metadata();
+  for (const [key, value] of Object.entries(metadata)) {
+    headers.set(key, value);
+  }
+  call.sendMetadata(headers);
 }
 
 /**

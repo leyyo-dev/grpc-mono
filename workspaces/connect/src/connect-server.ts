@@ -53,7 +53,7 @@ const OWNED = ['readMaxBytes', 'writeMaxBytes'] as const;
 
 /**
  * Serves the controllers of `@leyyo/grpc` with Connect-ES on `node:http2`, on a port of its own:
- * `ConnectServerProvider.create().connect({ grpcWeb: false }).grpc({ port: 50051 }).attach()`. It
+ * `ConnectServerProvider.create().connect({ grpcWeb: false }).grpc({ port: 50052 }).attach()`. It
  * speaks gRPC, and gRPC-Web and the Connect protocol unless they are turned off. `native` is the
  * HTTP/2 server.
  */
