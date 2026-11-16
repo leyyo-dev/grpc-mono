@@ -30,12 +30,7 @@ export {
   type GrpcCall,
 } from './server/server.ts';
 export { grpcCall, type GrpcCallFields } from './server/grpc-call.ctx.ts';
-export {
-  grpcHealth,
-  type GrpcHealth,
-  type GrpcHealthTarget,
-  type HealthReporter,
-} from './server/health.ts';
+export { grpcHealth, type GrpcHealth, type GrpcHealthTarget } from './server/health.ts';
 export {
   Health,
   HealthCheckResponse_ServingStatus,
@@ -52,9 +47,9 @@ export {
   type ServerReflectionResponse,
 } from './gen/grpc/reflection/v1/reflection_pb.ts';
 
-// The metrics of the server, measured once @leyyo/app-infra is loaded.
+// The metrics of the server, measured once a metrics package is plugged into the core.
 export { GrpcServerConfig } from './config/grpc-server.config.ts';
-export { grpcMetrics, type GrpcMetrics, type MetricFactory } from './metrics.ts';
+export { grpcMetrics, type GrpcMetrics } from './metrics.ts';
 
 // The clients: the grpc-client area, its providers' base, the clients of target services.
 export { GrpcClientCanceledError } from './client/errors/grpc-client-canceled.error.ts';

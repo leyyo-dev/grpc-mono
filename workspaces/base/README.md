@@ -185,11 +185,11 @@ on its own port, so Kubernetes probes it with `grpc:`. The service `""` is the w
 named service is answered for the services the server mounts, `NOT_FOUND` (`Watch`:
 `SERVICE_UNKNOWN`) for the others. `.grpc({ health: false })` leaves it out.
 
-| Readiness report of `@leyyo/app-infra` | Status        |
-| -------------------------------------- | ------------- |
-| `UP`, `DEGRADED`                       | `SERVING`     |
-| `DOWN`, shutting down, no report       | `NOT_SERVING` |
-| `@leyyo/app-infra` not imported        | `SERVING`     |
+| Readiness report (`healthChecks.isReady()`) | Status        |
+| ------------------------------------------- | ------------- |
+| `UP`, `DEGRADED`                            | `SERVING`     |
+| `DOWN`, shutting down, no report            | `NOT_SERVING` |
+| no health package plugged in                | `SERVING`     |
 
 Once the server starts to close, every status is `NOT_SERVING`; `Watch` sends it and ends, and
 looks at the status every 5 s until then.
@@ -201,8 +201,10 @@ livenessProbe:
   grpc: { port: 50052 }
 ```
 
-When the application has imported `@leyyo/app-infra`, `GrpcServerHost` gives the health service
-its readiness report and `grpcMetrics` measures the calls on the metrics endpoint. A call is
+The health service asks `healthChecks.isReady()` of `@leyyo/core`, and `grpcMetrics` creates its
+metrics through `metricFactory` of `@leyyo/core`; `@leyyo/app-infra`, when the application imports
+it, plugs its readiness report and its metrics endpoint into both. `@leyyo/grpc` never depends on
+it; tests plug the recorder of `testTool.infra()` (`@leyyo/core/testing`) instead. A call is
 counted once when it ends, a stream when its last message is sent; the health service's own calls
 are not counted.
 
@@ -214,7 +216,8 @@ are not counted.
 `grpc_service` is the full name (`orders.v1.OrderService`), `grpc_method` the method as the
 `.proto` names it (`GetOrder`), `grpc_code` the name of the status code (`OK`, `NOT_FOUND`,
 `INVALID_ARGUMENT`, ...). The labels carry the `grpc_` prefix because `@leyyo/app-infra` adds
-`service` (the application) to every metric. Without `@leyyo/app-infra` nothing is measured.
+`service` (the application) to every metric. Without a metrics package plugged in nothing is
+measured.
 
 ## Server reflection
 

@@ -18,7 +18,6 @@ import {
   logger,
   OnDrain,
   OnReady,
-  packageGuard,
   propagation,
   provider,
   registry,
@@ -849,16 +848,15 @@ testResets.register('leyyo.grpc.server', async () => {
 
 /**
  * Puts the gRPC server into the lifecycle: the controllers are mounted and the server listens
- * when the application gets ready; it stops taking calls when the application drains. When the
- * application has imported `@leyyo/app-infra`, the health service answers from its readiness
- * report and `grpcMetrics` measures the calls.
+ * when the application gets ready; it stops taking calls when the application drains. The health
+ * service answers from `healthChecks` of `@leyyo/core` and `grpcMetrics` measures the calls
+ * through `metricFactory`; both report once the application plugs in its infra package.
  */
 @Injectable()
 export class GrpcServerHost {
   /** Mounts the controllers and starts listening. */
   @OnReady()
   async start(): Promise<void> {
-    await this._attachInfra();
     grpcServer.mount();
     await grpcServer.listen();
   }
@@ -867,19 +865,5 @@ export class GrpcServerHost {
   @OnDrain()
   async stop(): Promise<void> {
     await grpcServer.close();
-  }
-
-  /**
-   * The readiness report for the health service and the metrics of `grpcMetrics`, when the
-   * application has imported `@leyyo/app-infra`; it is never loaded from here, so an application
-   * without it gets no infra endpoints.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
-    }
-    const infra = await import('@leyyo/app-infra');
-    grpcMetrics.attach(infra.metrics);
-    grpcHealth.use(infra.health);
   }
 }

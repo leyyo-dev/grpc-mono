@@ -7,6 +7,8 @@ import {
   defineEnricher,
   ErrorDef,
   errorTexts,
+  healthChecks,
+  type HealthBackend,
   languagePolicy,
   MapErrorTextSource,
   type HandlerContext,
@@ -45,7 +47,7 @@ import { GrpcClientTimeoutError } from '../client/errors/grpc-client-timeout.err
 import { GrpcClientProvider, type GrpcClientOptions } from '../client/provider.ts';
 import { GrpcServerProvider, type GrpcServerOptions } from '../server/provider.ts';
 import { grpcCall } from '../server/grpc-call.ctx.ts';
-import { grpcHealth, type HealthReporter } from '../server/health.ts';
+import { grpcHealth } from '../server/health.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod, grpcServer } from '../server/server.ts';
 import { grpcStatus } from '../wire/status.ts';
 import { grpcTimer } from '../wire/grpc-timer.ts';
@@ -578,14 +580,23 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
     });
   });
   describe(`${id(2)} the health protocol, grpc.health.v1`, () => {
-    /** A readiness report that says `status`, or fails. */
-    const report = (status: string | ServiceUnavailableError): HealthReporter => ({
-      check: () =>
-        typeof status === 'string' ? Promise.resolve({ status }) : Promise.reject(status),
-    });
+    /**
+     * Plugs into `healthChecks` of the core a health package whose readiness report says `status`,
+     * or fails, in place of the one the application plugs in.
+     */
+    const report = (status: string | ServiceUnavailableError): void => {
+      const backend: HealthBackend = {
+        register: () => undefined,
+        check: () =>
+          typeof status === 'string' ? Promise.resolve({ status }) : Promise.reject(status),
+      };
+      healthChecks.$testReset();
+      healthChecks.use(backend);
+    };
 
     afterEach(() => {
       grpcHealth.$testReset();
+      healthChecks.$testReset();
     });
 
     test(`${id(2, 1)} the whole server, "", is SERVING while it runs`, async () => {
@@ -615,7 +626,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
     test(`${id(2, 4)} the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
       const statuses: ServingStatus[] = [];
       for (const status of ['UP', 'DEGRADED', 'DOWN', new ServiceUnavailableError()]) {
-        grpcHealth.use(report(status));
+        report(status);
         statuses.push((await health.call('check', { service: '' })).status);
       }
       testMatch.same(statuses, [
@@ -628,12 +639,12 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
 
     test(`${id(2, 5)} Watch answers the status now, then each change, on the open stream`, async () => {
       grpcHealth.$testReset(10);
-      grpcHealth.use(report('UP'));
+      report('UP');
       const seen: ServingStatus[] = [];
       for await (const reply of health.callServerStream('watch', { service: '' })) {
         seen.push(reply.status);
         if (seen.length === 1) {
-          grpcHealth.use(report('DOWN'));
+          report('DOWN');
         } else {
           break;
         }

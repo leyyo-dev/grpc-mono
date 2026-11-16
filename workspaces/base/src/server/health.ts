@@ -1,4 +1,4 @@
-import { testResets } from '@leyyo/core';
+import { healthChecks, testResets } from '@leyyo/core';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   Health,
@@ -10,12 +10,6 @@ import type { GrpcStream } from '../wire/stream.ts';
 import type { GrpcInbound, GrpcOutcome, GrpcServiceRoute } from './provider.ts';
 import { grpcTimer } from '../wire/grpc-timer.ts';
 
-/** The part of `health` of `@leyyo/app-infra` the gRPC health service reads. */
-export interface HealthReporter {
-  /** The readiness report; its `status` is `UP`, `DEGRADED` or `DOWN`. */
-  check(): Promise<{ readonly status: string }>;
-}
-
 /** What the health service of a running server knows about it. */
 export interface GrpcHealthTarget {
   /** Whether the server serves a service of this full name, e.g. `orders.v1.OrderService`. */
@@ -26,15 +20,14 @@ export interface GrpcHealthTarget {
 
 /**
  * The standard gRPC health protocol, `grpc.health.v1.Health`, served next to the controllers so
- * Kubernetes `grpc:` probes work. The status comes from the readiness report of
- * `@leyyo/app-infra` once the host gave it (`UP` and `DEGRADED` are `SERVING`, `DOWN` and a
- * shutdown `NOT_SERVING`); without it the server is `SERVING` while it runs.
+ * Kubernetes `grpc:` probes work. The status comes from `healthChecks.isReady()` of
+ * `@leyyo/core`: the readiness report of the health package the application plugged in (`UP` and
+ * `DEGRADED` are `SERVING`, `DOWN`, a failed report and a shutdown `NOT_SERVING`); without one the
+ * server is `SERVING` while it runs.
  */
 export interface GrpcHealth {
   /** How long `Watch` waits between two looks at the status, in milliseconds. */
   readonly watchIntervalMs: number;
-  /** Takes the status from this report from now on; the host gives `health` of `@leyyo/app-infra`. */
-  use(reporter: HealthReporter): void;
   /**
    * The status of a service: `""` is the whole server, a named one is `SERVICE_UNKNOWN` when the
    * server does not serve it, else the status of the whole server.
@@ -42,7 +35,7 @@ export interface GrpcHealth {
   statusOf(service: string, target: GrpcHealthTarget): Promise<ServingStatus>;
   /** The route of `grpc.health.v1.Health` for a server. */
   route(target: GrpcHealthTarget): GrpcServiceRoute;
-  /** Only for tests: forgets the report and sets how often `Watch` looks (5 000 ms by default). */
+  /** Only for tests: sets how often `Watch` looks (5 000 ms by default). */
   $testReset(watchIntervalMs?: number): void;
 }
 
@@ -91,15 +84,10 @@ class WatchStream implements GrpcStream {
 }
 
 class GrpcHealthImpl implements GrpcHealth {
-  private _reporter: HealthReporter | undefined;
   private _watchIntervalMs = WATCH_INTERVAL_MS;
 
   get watchIntervalMs(): number {
     return this._watchIntervalMs;
-  }
-
-  use(reporter: HealthReporter): void {
-    this._reporter = reporter;
   }
 
   async statusOf(service: string, target: GrpcHealthTarget): Promise<ServingStatus> {
@@ -109,14 +97,8 @@ class GrpcHealthImpl implements GrpcHealth {
     if (target.closing.aborted) {
       return ServingStatus.NOT_SERVING;
     }
-    if (this._reporter === undefined) {
-      return ServingStatus.SERVING;
-    }
     try {
-      const { status } = await this._reporter.check();
-      return status === 'UP' || status === 'DEGRADED'
-        ? ServingStatus.SERVING
-        : ServingStatus.NOT_SERVING;
+      return (await healthChecks.isReady()) ? ServingStatus.SERVING : ServingStatus.NOT_SERVING;
     } catch {
       // A report that cannot be made is a server that should not take calls.
       return ServingStatus.NOT_SERVING;
@@ -132,7 +114,6 @@ class GrpcHealthImpl implements GrpcHealth {
   }
 
   $testReset(watchIntervalMs = WATCH_INTERVAL_MS): void {
-    this._reporter = undefined;
     this._watchIntervalMs = watchIntervalMs;
   }
 
