@@ -25,25 +25,25 @@ const OrderStateItems: readonly [OrderState, ...OrderState[]] = ITEMS;
 defineLiteral([...OrderStateItems], 'test.grpc.contract.OrderState');
 
 class LineDto {
-  @Field('text') sku!: string;
-  @Field('integer') quantity!: number;
+  @Field('leyyo.core.PlainText') sku!: string;
+  @Field('leyyo.core.Integer') quantity!: number;
 }
 
 class OrderIdDto {
-  @Field('integer') orderId!: number;
+  @Field('leyyo.core.Integer') orderId!: number;
 }
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') title!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') title!: string;
   @Field('number') total!: number;
   @Field('boolean') isPaid!: boolean;
   @Field('bigint') bigTotal!: bigint;
   @Field('date') createdAt!: Date;
   @Field('test.grpc.contract.OrderState') state!: OrderState;
   @Field('List<test.grpc.contract.LineDto>') lines!: LineDto[];
-  @Field('Map<text, integer>') stock!: Map<string, number>;
-  @Field('text | undefined') note?: string;
+  @Field('Map<leyyo.core.PlainText, leyyo.core.Integer>') stock!: Map<string, number>;
+  @Field('leyyo.core.PlainText | undefined') note?: string;
   @Field("'low' | 'high'") priority!: 'low' | 'high';
 }
 
@@ -218,18 +218,18 @@ const Described = describedDef.factory((text: string) => describedDef.decorate(t
 @Described('The id of a stock item.')
 class StockIdDto {
   @Described('The stock keeping unit.')
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   sku!: string;
 }
 
 @Described('A stock item and how many are left.')
 class StockDto {
   @Described('The stock keeping unit.')
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   sku!: string;
 
   @Described('How many are left.')
-  @Field('integer')
+  @Field('leyyo.core.Integer')
   left!: number;
 }
 

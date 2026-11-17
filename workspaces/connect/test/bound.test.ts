@@ -17,26 +17,26 @@ import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connec
 
 // The DTOs `leyyo generate grpc-api --from-proto` writes for the suite's .proto.
 class GetOrderRequestDto {
-  @Field('integer') orderId!: number;
+  @Field('leyyo.core.Integer') orderId!: number;
 }
 
 @Fqn('test.grpc.bound.LineDto')
 class LineDto {
-  @Field('text') sku!: string;
-  @Field('integer') quantity!: number;
+  @Field('leyyo.core.PlainText') sku!: string;
+  @Field('leyyo.core.Integer') quantity!: number;
 }
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') user!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') user!: string;
   @Field("'open' | 'closed'") status!: 'open' | 'closed';
   @Field('List<test.grpc.bound.LineDto>') lines!: LineDto[];
-  @Field('Map<text, text>') labels!: Record<string, string>;
+  @Field('Map<leyyo.core.PlainText, leyyo.core.PlainText>') labels!: Record<string, string>;
   @Field('unknown') signature!: unknown;
-  @Field('text | undefined') card?: string;
+  @Field('leyyo.core.PlainText | undefined') card?: string;
   @Field('test.grpc.bound.LineDto | undefined') voucher?: LineDto;
   @Field('number') total!: number;
-  @Field('List<integer>') related!: number[];
+  @Field('List<leyyo.core.Integer>') related!: number[];
 }
 
 @GrpcApi('leyyo.grpc.suite.SuiteService', { service: SuiteService })
@@ -50,13 +50,13 @@ class SuiteApi {
 }
 
 class PlaceRequestDto {
-  @Field('text') sku!: string;
-  @Field('integer') quantity!: number;
-  @Field('text') email!: string;
+  @Field('leyyo.core.PlainText') sku!: string;
+  @Field('leyyo.core.Integer') quantity!: number;
+  @Field('leyyo.core.PlainText') email!: string;
 }
 
 class PlaceResponseDto {
-  @Field('text') sku!: string;
+  @Field('leyyo.core.PlainText') sku!: string;
 }
 
 @GrpcApi('leyyo.grpc.suite.CheckedService', { service: CheckedService })

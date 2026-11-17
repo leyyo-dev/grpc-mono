@@ -6,5 +6,5 @@ import { Config, Field } from '@leyyo/core';
  */
 @Config('leyyo.grpc.GrpcWebConfig', { prefix: 'GRPC_WEB' })
 export class GrpcWebConfig {
-  @Field('text') path = 'grpc-web';
+  @Field('leyyo.core.PlainText') path = 'grpc-web';
 }

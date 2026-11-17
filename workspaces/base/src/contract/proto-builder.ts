@@ -318,12 +318,12 @@ class ProtoFileBuilder {
       label: 'single',
     });
     switch (node.name) {
-      case 'text':
+      case 'leyyo.core.PlainText':
       case 'string':
         return scalar('string');
       case 'number':
         return scalar('double');
-      case 'integer':
+      case 'leyyo.core.Integer':
         return scalar('int64', 'integer');
       case 'bigint':
         return scalar('int64', 'bigint');
@@ -347,7 +347,7 @@ class ProtoFileBuilder {
         if (
           key === undefined ||
           item === undefined ||
-          !(key.kind === 'ref' && ['text', 'string'].includes(key.name))
+          !(key.kind === 'ref' && ['leyyo.core.PlainText', 'string'].includes(key.name))
         ) {
           throw this._unsupported(where, node, 'a map has text keys');
         }

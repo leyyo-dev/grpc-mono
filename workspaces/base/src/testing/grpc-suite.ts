@@ -54,7 +54,7 @@ import { grpcTimer } from '../wire/grpc-timer.ts';
 
 /** A propagated context field, as a service declares one. */
 const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
-  tenantId: { type: 'text', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 /**
  * The behaviour every gRPC provider must have, run on a real port: the server provider serves the
