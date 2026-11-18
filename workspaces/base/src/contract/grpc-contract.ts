@@ -226,7 +226,7 @@ class ContractView implements GrpcContractView {
   /** A value of a message as the DTO holds it. */
   private _toValue(field: ProtoFieldModel, value: unknown): unknown {
     if (field.value === 'integer') {
-      return Number(value);
+      return this._integerOf(value as bigint);
     }
     if (field.value === 'date') {
       const t = value as Timestamp;
@@ -242,6 +242,16 @@ class ContractView implements GrpcContractView {
       return this.toPlain(value as Message);
     }
     return value;
+  }
+
+  /**
+   * A 64-bit integer of a message as the DTO holds it: a number while it is a safe integer, else
+   * its decimal string (the plain form of a bigint, as `serialize` makes it), so no digit above
+   * 2^53 is lost; `_fromValue` reads both back.
+   */
+  private _integerOf(value: bigint): number | string {
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : String(value);
   }
 
   /**

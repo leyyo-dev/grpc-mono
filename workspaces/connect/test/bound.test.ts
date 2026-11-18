@@ -1,5 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { create, type MessageShape } from '@bufbuild/protobuf';
 import { BadRequestError, Field, Fqn, Input, Output, provider, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -147,5 +148,18 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
       ),
     );
     assert.ok(broken instanceof BadRequestError);
+  });
+
+  test('[14.1.4] a 64-bit integer above 2^53 keeps its digits as a decimal string, and goes back', () => {
+    const view = grpcContract.viewOf(SuiteApi);
+    const schema = SuiteService.method.getOrder.output;
+    const max = 2n ** 63n - 1n;
+    const min = -(2n ** 63n);
+    const plain = view.toPlain(create(schema, { id: max, related: [1n, 2n ** 53n + 1n, min] }));
+    assert.equal(plain['id'], '9223372036854775807');
+    assert.deepEqual(plain['related'], [1, '9007199254740993', '-9223372036854775808']);
+    const back = view.fromPlain(schema, plain) as MessageShape<typeof schema>;
+    assert.equal(back.id, max);
+    assert.deepEqual(back.related, [1n, 2n ** 53n + 1n, min]);
   });
 });

@@ -2,7 +2,7 @@ import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { create, type Message } from '@bufbuild/protobuf';
-import { config, provider, ServiceUnavailableError } from '@leyyo/core';
+import { config, logger, provider, ServiceUnavailableError, type Logger } from '@leyyo/core';
 import {
   GrpcClient,
   GrpcClientProvider,
@@ -252,6 +252,41 @@ describe('[2.5] the baggage trust of a grpc-js server', () => {
     } finally {
       config.$testReset();
       provider.$testClear('grpc-server');
+    }
+  });
+});
+
+describe('[2.6] the HTTP/2 server of grpc-js', () => {
+  test('[2.6.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
+    const server = new RouteServer();
+    await server.listen();
+    const logged: unknown[] = [];
+    const named = logger.named.bind(logger);
+    // The levels of a logger are getters, so the provider's logger is replaced, not spied on.
+    const own = {
+      error: (_message: string, e: unknown) => {
+        logged.push(e);
+      },
+    } as unknown as Logger;
+    vi.spyOn(logger, 'named').mockImplementation((target) =>
+      target === 'leyyo.grpc.GrpcJsServerProvider' ? own : named(target),
+    );
+    try {
+      // grpc-js keeps its HTTP/2 servers in a private map and drops its own 'error' listener once
+      // they listen; without another listener, emitting 'error' throws (an uncaught exception).
+      const servers = (
+        server.native as unknown as { http2Servers: Map<NodeJS.EventEmitter, unknown> }
+      ).http2Servers;
+      assert.ok(servers.size > 0);
+      const failure = new ServiceUnavailableError();
+      for (const http2 of servers.keys()) {
+        assert.doesNotThrow(() => http2.emit('error', failure));
+      }
+      assert.equal(logged.length, servers.size);
+      assert.equal(logged[0], failure);
+    } finally {
+      vi.restoreAllMocks();
+      await server.close();
     }
   });
 });

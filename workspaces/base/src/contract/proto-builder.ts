@@ -22,7 +22,12 @@ export type ProtoType =
   | { readonly kind: 'message'; readonly name: string }
   | { readonly kind: 'enum'; readonly name: string };
 
-/** How a value of the DTO becomes the value of the message, and back. */
+/**
+ * How a value of the DTO becomes the value of the message, and back. `integer` is a 64-bit integer
+ * of a `leyyo.core.Integer` field (and of every 64-bit field of a bound `.proto`): a number while
+ * it is a safe integer, else its decimal string, so no digit is lost (the plain form of a bigint,
+ * as `serialize` makes it); both are read back. `bigint` keeps the bigint as it is.
+ */
 type ProtoValue = 'plain' | 'integer' | 'bigint' | 'date';
 
 /** A field of a message. */

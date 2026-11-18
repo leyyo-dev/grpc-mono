@@ -146,6 +146,8 @@ class ServiceModelImpl implements ServiceModel {
     }
     const { scalar } = field;
     if (LONG.has(scalar)) {
+      // int64, uint64, sint64, fixed64 and sfixed64: a number while it is safe, else its decimal
+      // string; never a number that lost digits above 2^53.
       return { type: { kind: 'scalar', scalar: 'int64' }, value: 'integer' };
     }
     if (scalar === ScalarType.STRING) {

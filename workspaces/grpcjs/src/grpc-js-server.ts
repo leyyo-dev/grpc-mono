@@ -106,6 +106,8 @@ function definitionOf(method: DescMethod): MethodDefinition<Message, Message> {
  */
 export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
   readonly native: Server;
+  /** The HTTP/2 servers of grpc-js that already have the listener of `_guardErrors`. */
+  private readonly _guarded = new WeakSet<EventEmitter>();
 
   /** The setup of a grpc-js server: `.grpcJs(...)`, `.grpc(...)`, `.attach()`. */
   static create(name?: string): GrpcJsServerSetup {
@@ -157,6 +159,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     return new Promise((resolve, reject) => {
       this.native.bindAsync(`${this.host}:${String(this.port)}`, credentials, (error, port) => {
         if (error === null) {
+          this._guardErrors();
           resolve({ host: this.host, port });
         } else {
           reject(error);
@@ -177,6 +180,32 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
         resolve();
       });
     });
+  }
+
+  /**
+   * grpc-js removes its own `'error'` listener of each HTTP/2 server once it listens, so a later
+   * error of the listening server (EMFILE on accept) would have no listener: Node throws it as an
+   * uncaught exception, which ends the process. A listener of our own logs it instead. grpc-js
+   * has no public access to its servers, so they are read from its `http2Servers` map.
+   */
+  private _guardErrors(): void {
+    const servers = (this.native as unknown as { http2Servers?: Map<EventEmitter, unknown> })
+      .http2Servers;
+    if (servers === undefined) {
+      return;
+    }
+    for (const server of servers.keys()) {
+      if (this._guarded.has(server)) {
+        continue;
+      }
+      this._guarded.add(server);
+      server.on('error', (e: unknown) => {
+        logger.named('leyyo.grpc.GrpcJsServerProvider').error('grpc server error', e, {
+          host: this.host,
+          port: this.port,
+        });
+      });
+    }
   }
 
   /** The grpc-js handler of a method, by its kind. */
