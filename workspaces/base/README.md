@@ -178,6 +178,27 @@ answer, an `AsyncIterable` of them, or nothing) goes to the stream of answers, i
 of one request ends the call. On another kind of method it is the developer error
 `leyyo.grpc.each-not-bidi`.
 
+## Editor support
+
+With `@leyyo/cli-ts` in the project (`leyyo editor` sets it up), `@leyyo/grpc` brings its editor
+features through `"leyyo": { "editor": { "entry": "./dist/editor/index.js" } }` (the `./editor`
+export): every `@GrpcApi` contract and the DTOs of its `@Input` and `@Output` are compared with
+the `.proto` while they are typed. The `.proto` is read from the disk and read again when it
+changes.
+
+| Contract                                                      | Its `.proto`                                                                                                          | A difference means                                                                |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| code first, `@GrpcApi('orders.v1.OrderService', { numbers })` | `proto/orders/v1/order_service.proto` of the package, where its test writes it                                        | the `.proto` is behind: `npm run test:fix`                                        |
+| bound, `@GrpcApi(name, { service })`                          | `proto/` + the file named in the header of the generated service (`@generated from file …`); none outside the package | the contract is behind: a fix adds a missing scalar field or removes an extra one |
+
+The warnings: `leyyo.grpc.proto` (no `.proto` for a code-first contract, or no such service in
+it), `leyyo.grpc.method` (a method on one side only; a method of a bound `.proto` the contract
+does not serve is only a suggestion), `leyyo.grpc.stream`, `leyyo.grpc.message` (an input or output
+DTO that is not the method's message: its name, with `Dto` or with nested names joined),
+`leyyo.grpc.field` and `leyyo.grpc.field-type` (`leyyo.core.Integer` is any integer type, `number`
+a `double` or `float`, `date` a `Timestamp`; `unknown` is not compared). A finding on a DTO shows in
+the DTO's file.
+
 ## Health and metrics
 
 Every server answers the standard health protocol, `grpc.health.v1.Health` (`Check` and `Watch`),
