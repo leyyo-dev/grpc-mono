@@ -23,3 +23,11 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
   `grpcMetrics`.
 - [19][mid] The JSDoc of `GrpcApi` (`workspaces/base/src/contract/grpc-api.ts` near 117) names
   `grpcProtoExport`, which does not exist; the API is `grpcContract.files(cls, numbers)`.
+
+## Services defined once (user, 2026-11-19)
+
+- [20][mid] Let `GrpcClient` take a service of `@RemoteService` (`@leyyo/util-remote`, decided
+  2026-11-19 with http-mono [14]): its address, its token sent as `authorization` metadata, its
+  time limit, retry and circuit (one circuit per service, named after its FQN, shared with the
+  HTTP clients), and its `remote` name. The definition has only an HTTP `baseUrl` yet: add the
+  gRPC target to it.
