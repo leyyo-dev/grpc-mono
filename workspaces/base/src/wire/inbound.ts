@@ -1,5 +1,5 @@
 import { token, type Token } from '@leyyo/core';
-import { FQN } from '../fqn.ts';
+import { FQN } from '../namespace.ts';
 
 /**
  * The deadline and the signal of the gRPC call a handler serves. The server keeps them in the
