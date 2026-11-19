@@ -18,6 +18,8 @@ import type { ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter, type ConnectNodeAdapterOptions } from '@connectrpc/connect-node';
 import { connectServices } from './connect-services.ts';
 
+const log = logger.named('leyyo.grpc.ConnectServerProvider');
+
 /** Options of `.connect(...)`: those of Connect's Node adapter, without the routes, and Leyyo's. */
 export interface ConnectServerOptions extends Omit<ConnectNodeAdapterOptions, 'routes'> {
   /**
@@ -77,11 +79,9 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
     const given = options.connect ?? {};
     const overridden = OWNED.filter((key) => given[key] !== undefined);
     if (overridden.length > 0) {
-      logger
-        .named('leyyo.grpc.ConnectServerProvider')
-        .warn('connect options are overridden by the leyyo grpc options', {
-          options: overridden,
-        });
+      log.warn('connect options are overridden by the leyyo grpc options', {
+        options: overridden,
+      });
     }
     const { idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, ...adapter } = given;
     if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 0) {
@@ -149,7 +149,7 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
         // An error of the listening server (EMFILE on accept) must never be left without a
         // listener: Node would throw it as an uncaught exception, which ends the process.
         this.native.on('error', (e: unknown) => {
-          logger.named('leyyo.grpc.ConnectServerProvider').error('grpc server error', e, {
+          log.error('grpc server error', e, {
             host: this.host,
             port: this.port,
           });

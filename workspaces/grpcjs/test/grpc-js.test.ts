@@ -2,7 +2,7 @@ import { describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { create, type Message } from '@bufbuild/protobuf';
-import { config, logger, provider, ServiceUnavailableError, type Logger } from '@leyyo/core';
+import { config, provider, ServiceUnavailableError, Logger } from '@leyyo/core';
 import {
   GrpcClient,
   GrpcClientProvider,
@@ -261,16 +261,17 @@ describe('[2.6] the HTTP/2 server of grpc-js', () => {
     const server = new RouteServer();
     await server.listen();
     const logged: unknown[] = [];
-    const named = logger.named.bind(logger);
-    // The levels of a logger are getters, so the provider's logger is replaced, not spied on.
-    const own = {
-      error: (_message: string, e: unknown) => {
-        logged.push(e);
-      },
-    } as unknown as Logger;
-    vi.spyOn(logger, 'named').mockImplementation((target) =>
-      target === 'leyyo.grpc.GrpcJsServerProvider' ? own : named(target),
-    );
+    // The levels of a logger are getters: the provider's `error` records, the others write nothing.
+    const own = (_message: string, e: unknown): void => {
+      logged.push(e);
+    };
+    vi.spyOn(
+      Logger.prototype as unknown as Record<'error', unknown>,
+      'error',
+      'get',
+    ).mockImplementation(function (this: Logger): unknown {
+      return this.name === 'leyyo.grpc.GrpcJsServerProvider' ? own : () => undefined;
+    });
     try {
       // grpc-js keeps its HTTP/2 servers in a private map and drops its own 'error' listener once
       // they listen; without another listener, emitting 'error' throws (an uncaught exception).

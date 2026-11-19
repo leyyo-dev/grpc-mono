@@ -29,6 +29,8 @@ import {
   type UntypedServiceImplementation,
 } from '@grpc/grpc-js';
 
+const log = logger.named('leyyo.grpc.GrpcJsServerProvider');
+
 /** Options of `.grpcJs(...)`: the channel options of the grpc-js server. */
 export type GrpcJsServerOptions = Omit<ServerOptions, 'interceptors'>;
 
@@ -121,11 +123,9 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     const given = options.grpcJs ?? {};
     const overridden = OWNED.filter((key) => given[key] !== undefined);
     if (overridden.length > 0) {
-      logger
-        .named('leyyo.grpc.GrpcJsServerProvider')
-        .warn('grpc-js options are overridden by the leyyo grpc options', {
-          options: overridden,
-        });
+      log.warn('grpc-js options are overridden by the leyyo grpc options', {
+        options: overridden,
+      });
     }
     this.native = new Server({
       ...given,
@@ -200,7 +200,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
       }
       this._guarded.add(server);
       server.on('error', (e: unknown) => {
-        logger.named('leyyo.grpc.GrpcJsServerProvider').error('grpc server error', e, {
+        log.error('grpc server error', e, {
           host: this.host,
           port: this.port,
         });
@@ -297,7 +297,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
 
   /** Logs an error that escaped the route of a call. */
   private _logFailed(method: DescMethod, e: unknown): void {
-    logger.named('leyyo.grpc.GrpcJsServerProvider').error('grpc call failed', e, {
+    log.error('grpc call failed', e, {
       service: method.parent.typeName,
       method: method.name,
     });

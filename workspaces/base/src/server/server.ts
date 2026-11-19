@@ -49,6 +49,8 @@ import {
   type GrpcServiceRoute,
 } from './provider.ts';
 
+const log = logger.named('leyyo.grpc.GrpcServer');
+
 /** The running call, for handlers and middleware: `ctx.get(GRPC_CALL)`. */
 export interface GrpcCall {
   /** The full name of the service, e.g. `orders.v1.OrderService`. */
@@ -287,7 +289,7 @@ class OutputStream implements GrpcStream {
         try {
           await iterator.return?.();
         } catch (e) {
-          logger.named('leyyo.grpc.GrpcServer').error('grpc stream failed to stop', e, {
+          log.error('grpc stream failed to stop', e, {
             service: this._method.parent.typeName,
             method: this._method.name,
           });
@@ -393,7 +395,7 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
     return { code: 13, message: 'internal error', details: [] };
   }
   if (shouldLog && result.status >= 500) {
-    logger.named('leyyo.grpc.GrpcServer').error('grpc call failed', result.error, {
+    log.error('grpc call failed', result.error, {
       service: grpcCall.service,
       method: grpcCall.method,
     });
@@ -579,7 +581,7 @@ export class GrpcServer {
       }
     }
     this._provider = server;
-    logger.named('leyyo.grpc.GrpcServer').info('grpc server mounted', {
+    log.info('grpc server mounted', {
       provider: server.label,
       methods: this._served.size,
     });
@@ -602,7 +604,7 @@ export class GrpcServer {
     const listening = server.listen().then(
       (address) => {
         this._address = address;
-        logger.named('leyyo.grpc.GrpcServer').info('grpc server listening', { ...address });
+        log.info('grpc server listening', { ...address });
         return address;
       },
       (e: unknown) => {
