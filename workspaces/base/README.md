@@ -12,6 +12,14 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 grpc
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/grpc
 
 gRPC of the Leyyo platform for Node.js: the `grpc-server` and `grpc-client` areas, the base of

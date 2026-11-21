@@ -20,6 +20,16 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 grpc
+🟩 connect
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/grpc-connect
 
 Connect-ES serves the controllers of `@leyyo/grpc` on a port of its own (gRPC, gRPC-Web and the

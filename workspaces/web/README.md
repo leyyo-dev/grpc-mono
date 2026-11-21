@@ -20,6 +20,16 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 grpc
+🟩 grpc-web
+🟩 connect
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/grpc-web
 
 gRPC-Web for browsers: the gRPC services of `@leyyo/grpc` are answered on the port of the HTTP

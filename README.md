@@ -18,6 +18,13 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 monorepo
+
+🟦 typescript
+
+🟥 x-monorepo
+
 # @leyyo/grpc-mono
 
 gRPC of the Leyyo platform for Node.js: the `grpc-server` and `grpc-client` areas and their

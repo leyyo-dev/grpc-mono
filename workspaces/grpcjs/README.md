@@ -22,6 +22,16 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 grpc
+🟩 grpc-js
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/grpc-grpcjs
 
 `@grpc/grpc-js` serves the controllers of `@leyyo/grpc` on a port of its own and sends the calls
