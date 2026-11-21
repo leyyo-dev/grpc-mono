@@ -95,24 +95,14 @@ const CODE_NAMES: readonly string[] = [
   'DATA_LOSS',
   'UNAUTHENTICATED',
 ];
-
 /** Turns errors into gRPC failures and back; the error is told apart by its name only. */
-export class GrpcStatusTool {
+export interface GrpcStatusTool {
   /** The name of a gRPC status code, e.g. `NOT_FOUND` for 5; `UNKNOWN` for a code out of range. */
-  nameOf(code: number): string {
-    return CODE_NAMES[code] ?? 'UNKNOWN';
-  }
-
+  nameOf(code: number): string;
   /** The gRPC status code of an HTTP status: the table, else 9 for 4xx and 13 for the rest. */
-  codeOf(status: number): number {
-    return STATUS_TO_CODE[status] ?? (status >= 400 && status < 500 ? 9 : 13);
-  }
-
+  codeOf(status: number): number;
   /** The HTTP status of a gRPC status code; 500 for an unknown one. */
-  statusOf(code: number): number {
-    return CODE_TO_STATUS[code] ?? 500;
-  }
-
+  statusOf(code: number): number;
   /**
    * The failure of an error answer: the status from the HTTP status, the error as a
    * `google.rpc.ErrorInfo` (its name in `reason`), one more `ErrorInfo` per item of a
@@ -120,6 +110,41 @@ export class GrpcStatusTool {
    * the call), a `google.rpc.LocalizedMessage` follows, gRPC's `Content-Language`; never for a
    * hidden server error, whose message is no text of the call.
    */
+  failureOf(error: PublicError, status: number, locale?: string): GrpcFailure;
+  /**
+   * The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one, or for one
+   * whose bytes are not a `LocalizedMessage`.
+   */
+  localeOf(failure: GrpcFailure): string | undefined;
+  /**
+   * The Leyyo error a failure carries, or `undefined` when it carries none (another server) or
+   * its `ErrorInfo` cannot be read (bytes or params that are broken): the failure then stands for
+   * itself, by its status.
+   */
+  errorOf(failure: GrpcFailure): PublicError | undefined;
+  /** The bytes of `grpc-status-details-bin`: a `google.rpc.Status` with the details. */
+  toStatusBin(failure: GrpcFailure): Uint8Array;
+  /**
+   * The failure of a status code, its message and `grpc-status-details-bin`, when given. Never
+   * throws: bytes that are not a `google.rpc.Status` (a broken or hostile server) give a failure
+   * without details, as if none were sent; the status and the message still say what failed.
+   */
+  fromStatusBin(code: number, message: string, bin: Uint8Array | undefined): GrpcFailure;
+}
+
+class GrpcStatusToolImpl implements GrpcStatusTool {
+  nameOf(code: number): string {
+    return CODE_NAMES[code] ?? 'UNKNOWN';
+  }
+
+  codeOf(status: number): number {
+    return STATUS_TO_CODE[status] ?? (status >= 400 && status < 500 ? 9 : 13);
+  }
+
+  statusOf(code: number): number {
+    return CODE_TO_STATUS[code] ?? 500;
+  }
+
   failureOf(error: PublicError, status: number, locale?: string): GrpcFailure {
     const errors = [error, ...(error.items ?? [])];
     const isLocalized = locale !== undefined && error.name !== 'InternalError';
@@ -146,10 +171,6 @@ export class GrpcStatusTool {
     };
   }
 
-  /**
-   * The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one, or for one
-   * whose bytes are not a `LocalizedMessage`.
-   */
   localeOf(failure: GrpcFailure): string | undefined {
     const detail = failure.details.find((d) => d.type === LocalizedMessageSchema.typeName);
     if (detail === undefined) {
@@ -162,11 +183,6 @@ export class GrpcStatusTool {
     }
   }
 
-  /**
-   * The Leyyo error a failure carries, or `undefined` when it carries none (another server) or
-   * its `ErrorInfo` cannot be read (bytes or params that are broken): the failure then stands for
-   * itself, by its status.
-   */
   errorOf(failure: GrpcFailure): PublicError | undefined {
     try {
       return this._errorOf(failure);
@@ -197,7 +213,6 @@ export class GrpcStatusTool {
     };
   }
 
-  /** The bytes of `grpc-status-details-bin`: a `google.rpc.Status` with the details. */
   toStatusBin(failure: GrpcFailure): Uint8Array {
     return toBinary(
       StatusSchema,
@@ -214,11 +229,6 @@ export class GrpcStatusTool {
     );
   }
 
-  /**
-   * The failure of a status code, its message and `grpc-status-details-bin`, when given. Never
-   * throws: bytes that are not a `google.rpc.Status` (a broken or hostile server) give a failure
-   * without details, as if none were sent; the status and the message still say what failed.
-   */
   fromStatusBin(code: number, message: string, bin: Uint8Array | undefined): GrpcFailure {
     if (bin === undefined) {
       return { code, message, details: [] };
@@ -273,4 +283,4 @@ export class GrpcStatusTool {
 }
 
 /** Turns errors into gRPC failures and back: `grpcStatus.failureOf(error, 404)`. */
-export const grpcStatus = new GrpcStatusTool();
+export const grpcStatus: GrpcStatusTool = new GrpcStatusToolImpl();

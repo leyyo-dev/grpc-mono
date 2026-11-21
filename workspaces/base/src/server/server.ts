@@ -422,13 +422,47 @@ function localeOf(): string | undefined {
 function metadataOf(): Readonly<Record<string, string>> | undefined {
   return callLanguage.given === undefined ? undefined : { 'content-language': callLanguage.locale };
 }
-
 /**
  * The gRPC side of the application: at startup it finds the controllers, compiles their handlers
  * once and hands their services to the `grpc-server` provider; for each call it opens the context,
  * runs the handler and turns its answer, its messages or its error into the reply.
  */
-export class GrpcServer {
+export interface GrpcServer {
+  /** The paths served, e.g. `/orders.v1.OrderService/GetOrder`. */
+  readonly paths: readonly string[];
+  /**
+   * The services of the controllers as routes, once mounted (not health and reflection): another
+   * transport serves them too (`@leyyo/grpc-web` over the HTTP server).
+   */
+  readonly routes: readonly GrpcServiceRoute[];
+  /** Where the server listens, once it does. */
+  readonly address: GrpcAddress | undefined;
+  /**
+   * Compiles the handlers of every controller (or of `controllers`) and hands their services to
+   * the attached `grpc-server` provider. The lifecycle does it when the application gets ready.
+   * @throws {DeveloperError} `leyyo.grpc.no-server`, `leyyo.grpc.unknown-method`,
+   * `leyyo.grpc.duplicate-method`, and the errors of `compileHandler`.
+   */
+  mount(
+    options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
+  ): GrpcServerProvider | undefined;
+  /**
+   * Starts listening, once mounted; `undefined` without a provider. The provider listens once: a
+   * second call while it starts, or after it listens, gets the same start; a failed start is
+   * forgotten, so the next call tries again.
+   */
+  listen(): Promise<GrpcAddress | undefined>;
+  /**
+   * Stops taking calls and waits for the running ones, then forgets the handlers and the routes,
+   * so a `mount` after it starts anew (no `leyyo.grpc.duplicate-method`, no route of the last run
+   * left to `@leyyo/grpc-web`).
+   */
+  close(): Promise<void>;
+  /** Forgets the handlers. Only for tests. */
+  $testReset(): void;
+}
+
+class GrpcServerImpl implements GrpcServer {
   private _provider: GrpcServerProvider | undefined;
   private _served = new Map<string, Served>();
   private _routes: GrpcServiceRoute[] = [];
@@ -438,30 +472,18 @@ export class GrpcServer {
   // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
   private _closing = new AbortController();
 
-  /** The paths served, e.g. `/orders.v1.OrderService/GetOrder`. */
   get paths(): readonly string[] {
     return [...this._served.keys()];
   }
 
-  /**
-   * The services of the controllers as routes, once mounted (not health and reflection): another
-   * transport serves them too (`@leyyo/grpc-web` over the HTTP server).
-   */
   get routes(): readonly GrpcServiceRoute[] {
     return this._routes;
   }
 
-  /** Where the server listens, once it does. */
   get address(): GrpcAddress | undefined {
     return this._address;
   }
 
-  /**
-   * Compiles the handlers of every controller (or of `controllers`) and hands their services to
-   * the attached `grpc-server` provider. The lifecycle does it when the application gets ready.
-   * @throws {DeveloperError} `leyyo.grpc.no-server`, `leyyo.grpc.unknown-method`,
-   * `leyyo.grpc.duplicate-method`, and the errors of `compileHandler`.
-   */
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): GrpcServerProvider | undefined {
@@ -587,11 +609,6 @@ export class GrpcServer {
     return server;
   }
 
-  /**
-   * Starts listening, once mounted; `undefined` without a provider. The provider listens once: a
-   * second call while it starts, or after it listens, gets the same start; a failed start is
-   * forgotten, so the next call tries again.
-   */
   listen(): Promise<GrpcAddress | undefined> {
     const server = this._provider;
     if (server === undefined) {
@@ -617,11 +634,6 @@ export class GrpcServer {
     return listening;
   }
 
-  /**
-   * Stops taking calls and waits for the running ones, then forgets the handlers and the routes,
-   * so a `mount` after it starts anew (no `leyyo.grpc.duplicate-method`, no route of the last run
-   * left to `@leyyo/grpc-web`).
-   */
   async close(): Promise<void> {
     this._closing.abort();
     // A start still under way is waited for first, so the server it opens is closed too.
@@ -637,7 +649,6 @@ export class GrpcServer {
     this._routes = [];
   }
 
-  /** Forgets the handlers. Only for tests. */
   $testReset(): void {
     this._closing = new AbortController();
     this._provider = undefined;
@@ -837,7 +848,7 @@ export class GrpcServer {
 }
 
 /** The gRPC server of the process. */
-export const grpcServer = new GrpcServer();
+export const grpcServer: GrpcServer = new GrpcServerImpl();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.grpc.server', async () => {

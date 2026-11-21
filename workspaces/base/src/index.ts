@@ -3,9 +3,9 @@
 import './guard.ts';
 
 // The wire: the gRPC status of errors and the messages of handlers' answers.
-export { ERROR_DOMAIN, GrpcStatusTool, grpcStatus, JSON_KEYS } from './wire/status.ts';
+export { ERROR_DOMAIN, type GrpcStatusTool, grpcStatus, JSON_KEYS } from './wire/status.ts';
 export type { GrpcDetail, GrpcFailure } from './wire/status.ts';
-export { MessageTool, messageTool } from './wire/message.ts';
+export { type MessageTool, messageTool } from './wire/message.ts';
 export type { GrpcStream } from './wire/stream.ts';
 
 // The server: the grpc-server area, its providers' base, the controllers.
@@ -24,7 +24,7 @@ export {
   GrpcController,
   GrpcMethod,
   type GrpcMethodOptions,
-  GrpcServer,
+  type GrpcServer,
   GrpcServerHost,
   grpcServer,
   type GrpcCall,

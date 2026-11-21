@@ -22,14 +22,17 @@ type Plain = Readonly<Record<string, unknown>>;
 function isPlain(value: unknown): value is Plain {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
 /**
  * Makes a message of `schema` again from the plain data a handler's answer became
  * (`compileHandler` serializes it for every transport): bigints were turned into strings and
  * bytes into objects of their indexes. Fields that are not in the schema are left out.
  */
-export class MessageTool {
+export interface MessageTool {
   /** The message of `schema` that `plain` was made of. */
+  restore(schema: DescMessage, plain: unknown): Message;
+}
+
+class MessageToolImpl implements MessageTool {
   restore(schema: DescMessage, plain: unknown): Message {
     return create(schema, this._init(schema, plain));
   }
@@ -112,4 +115,4 @@ export class MessageTool {
 }
 
 /** Makes messages again from the plain answers of handlers: `messageTool.restore(schema, body)`. */
-export const messageTool = new MessageTool();
+export const messageTool: MessageTool = new MessageToolImpl();
