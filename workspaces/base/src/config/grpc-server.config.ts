@@ -5,9 +5,10 @@ import { Config, Field } from '@leyyo/core';
 export class GrpcServerConfig {
   /**
    * `GRPC_SERVER_IS_BAGGAGE_TRUSTED`: whether the server takes the context fields of a call's W3C
-   * `baggage` metadata (`propagation.fromHeaders`); off by default, so a caller cannot set them.
-   * An internal server whose callers are other services of the cluster turns it on, as
-   * `SERVER_IS_BAGGAGE_TRUSTED` does for the HTTP server.
+   * `baggage` metadata (`propagation.fromInbound`). An internal server whose callers are other
+   * services of the cluster turns it on, as `SERVER_IS_BAGGAGE_TRUSTED` does for the HTTP server.
+   * The transport's own setting wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
+   * decides (none by default).
    */
-  @Field('boolean') isBaggageTrusted = false;
+  @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
 }

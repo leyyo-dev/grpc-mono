@@ -42,7 +42,7 @@ describe('[5.3] the HTTP/2 server of Connect', () => {
 
   test('[5.3.2] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
     assert.equal(new IdleServer().idleTimeoutMs, 300_000);
-    assert.equal(new IdleServer().isBaggageTrusted, false);
+    assert.equal(new IdleServer().isBaggageTrusted, undefined);
     assert.throws(() => new IdleServer(-1), DeveloperError);
     const server = new IdleServer(100);
     const { port } = await server.listen();

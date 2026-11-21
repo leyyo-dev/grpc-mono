@@ -39,8 +39,8 @@ export interface ConnectServices {
   /**
    * The key of whether the transport trusts the caller's W3C `baggage` (`contextValues` of a
    * universal request); the handler gets it as `isBaggageTrusted` of the call. Left unset, the
-   * gRPC server's own `isBaggageTrusted` decides; gRPC-Web on the HTTP server sets the HTTP
-   * server's.
+   * gRPC server's own `isBaggageTrusted` decides, and without one `PROPAGATION_TRUSTED_KINDS` of
+   * `@leyyo/core` (none by default); gRPC-Web on the HTTP server sets the HTTP server's answer.
    */
   readonly baggageTrustKey: ContextKey<boolean | undefined>;
   /** The implementation of a route's service: each method runs the route's handler. */

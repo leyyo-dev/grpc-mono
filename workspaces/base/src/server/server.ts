@@ -26,7 +26,6 @@ import {
   toErrorResult,
   token,
   testResets,
-  tracing,
 } from '@leyyo/core';
 import { isIP } from 'node:net';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
@@ -696,14 +695,12 @@ export class GrpcServer {
     return asl.run(
       'grpc',
       async (): Promise<GrpcOutcome> => {
-        // The fields another service propagated (W3C baggage), through their rules, only from a
-        // trusted caller (`isBaggageTrusted` of the call's transport, else of the server); the
-        // caller's trace context is read either way.
-        if (inbound.isBaggageTrusted ?? this._provider?.isBaggageTrusted === true) {
-          propagation.fromHeaders(inbound.metadata);
-        } else {
-          tracing.extract(inbound.metadata);
-        }
+        // The caller's trace context always; the fields another service propagated (W3C
+        // baggage), through their rules, only from a trusted caller: the call's transport's own
+        // setting, else the server's, else `PROPAGATION_TRUSTED_KINDS` of the core decides.
+        propagation.fromInbound(inbound.metadata, {
+          trusted: inbound.isBaggageTrusted ?? this._provider?.isBaggageTrusted,
+        });
         // The calls the handler makes end with this one (GrpcClient reads them).
         asl.set(GRPC_INBOUND, {
           signal: inbound.signal,

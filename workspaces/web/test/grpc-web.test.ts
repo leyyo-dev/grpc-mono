@@ -1,7 +1,8 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { provider, testResets } from '@leyyo/core';
+import { create, fromBinary, toBinary, type MessageShape } from '@bufbuild/protobuf';
+import { config, provider, testResets } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { grpcMetrics, grpcServer } from '@leyyo/grpc';
 // The suite's controller of SuiteService joins every server this file starts.
 import { SuiteService } from '@leyyo/grpc/testing';
@@ -291,5 +292,36 @@ describe('[1.3] gRPC-Web streams and guards', () => {
       });
     assert.equal((await ask({ 'accept-language': 'tr' })).headers['content-language'], 'tr');
     assert.equal((await ask({})).headers['content-language'], undefined);
+  });
+
+  test('[1.3.6] without a setting of its own, PROPAGATION_TRUSTED_KINDS decides; grpc never opens gRPC-Web', async () => {
+    const baggage = { baggage: 'leyyo.grpc.suite.Tenant.tenantId=%22t-k%22' };
+    const body = frame(0, toBinary(trace.input, create(trace.input, {})));
+    // Neither the HTTP server nor the gRPC server of startRoute sets isBaggageTrusted.
+    const web = await startRoute();
+    const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
+    const direct = async (): Promise<string | undefined> => {
+      const outcome = await route?.handle(trace, {
+        message: create(trace.input, {}),
+        metadata: baggage,
+        signal: new AbortController().signal,
+      });
+      assert.ok(outcome?.ok === true && 'message' in outcome);
+      return (outcome.message as MessageShape<typeof trace.output>).metadata['suite-tenant'];
+    };
+    const viaWeb = async (): Promise<string | undefined> => {
+      const [message] = framesOf((await web('Trace', body, baggage)).body as Uint8Array);
+      return fromBinary(trace.output, message?.bytes ?? new Uint8Array()).metadata['suite-tenant'];
+    };
+    try {
+      assert.equal(await direct(), '');
+      assert.equal(await viaWeb(), '');
+      config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: 'grpc' }, 'env')] });
+      assert.equal(await direct(), 't-k');
+      // A browser's call is as trusted as the HTTP server's routes: the grpc kind does not count.
+      assert.equal(await viaWeb(), '');
+    } finally {
+      config.$testReset();
+    }
   });
 });

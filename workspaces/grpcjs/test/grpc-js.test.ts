@@ -243,7 +243,7 @@ describe('[2.5] the baggage trust of a grpc-js server', () => {
     provider.$testClear('grpc-server');
     try {
       const plain = GrpcJsServerProvider.create().grpc({ port: 0 }).attach();
-      assert.equal(plain.isBaggageTrusted, false);
+      assert.equal(plain.isBaggageTrusted, undefined);
       config.load({ sources: [testTool.source({ GRPC_SERVER_IS_BAGGAGE_TRUSTED: 'true' })] });
       assert.equal(plain.isBaggageTrusted, true);
       provider.$testClear('grpc-server');

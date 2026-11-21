@@ -74,13 +74,16 @@ Leyyo options of `.grpc(...)`, the same type for every server provider:
 | `maxReceiveMessageBytes` | 4 MB      | a larger message is `RESOURCE_EXHAUSTED`     |
 | `maxSendMessageBytes`    | 4 MB      |                                              |
 | `drainTimeoutMs`         | 10 000    | closing waits this long for running calls    |
-| `isBaggageTrusted`       | `false`   | read the callers' W3C `baggage` (2026-11-15) |
+| `isBaggageTrusted`       | unset     | read the callers' W3C `baggage` (2026-11-15) |
 
-`isBaggageTrusted` is off, so a caller cannot set the context fields marked `propagate` (tenant,
-flags, locale) through `baggage`; an internal server whose callers are other services turns it
-on. The trace context is read either way. A transport on another port decides for its own calls
-(`GrpcInbound.isBaggageTrusted`): gRPC-Web on the HTTP server takes the HTTP server's
-`isBaggageTrusted`, as its routes do.
+`isBaggageTrusted` decides whether a caller can set the context fields marked `propagate`
+(tenant, flags, locale) through `baggage`; an internal server whose callers are other services
+turns it on. The transport's own setting wins; without one `PROPAGATION_TRUSTED_KINDS` of
+`@leyyo/core` decides for the `grpc` kind (none by default; common todo [69], 2026-11-20). The
+server reads the metadata with `propagation.fromInbound` and never decides itself. The trace
+context is read either way. A transport on another port decides for its own calls
+(`GrpcInbound.isBaggageTrusted`): gRPC-Web on the HTTP server takes the HTTP server's answer
+(its `isBaggageTrusted`, else the core's rule for the `http` kind), as its routes do.
 
 Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md`).
 
@@ -170,8 +173,9 @@ cancel the call, which fails with their error as it is, on every provider.
 
 The client sends the context fields marked `propagate` in the W3C `baggage` metadata
 (`propagation.toHeaders`; `shouldPropagate`, which follows `shouldSendCorrelationId` when not
-given), and the server reads them back into the call's context (`propagation.fromHeaders`) when
-it trusts its callers (`isBaggageTrusted`, off by default).
+given), and the server reads them back into the call's context (`propagation.fromInbound`) when
+it trusts its callers: the transport's own setting wins (`isBaggageTrusted`); without one
+`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default).
 
 The client sends the correlation id of the current context and the deadline (the call's
 `timeoutMs`, else the client's, else the provider's), opens its channel at its first call and

@@ -1,4 +1,13 @@
-import { config, Injectable, OnBootstrap, provider, setupError, testResets } from '@leyyo/core';
+import {
+  asl,
+  config,
+  Injectable,
+  OnBootstrap,
+  propagation,
+  provider,
+  setupError,
+  testResets,
+} from '@leyyo/core';
 import { GrpcServerProvider, grpcServer, type GrpcServiceRoute } from '@leyyo/grpc';
 import { connectServices } from '@leyyo/grpc-connect';
 import { HttpServerProvider, httpServer, type HttpReply, type HttpRequest } from '@leyyo/server';
@@ -19,9 +28,11 @@ const DEFAULT_MAX_BYTES = 4_194_304;
  *   body before the route, so one above its `bodyLimitBytes` is answered 413 by it (an HTTP
  *   error, which a gRPC-Web client sees as `UNKNOWN`), one above the gRPC limit within it
  *   `RESOURCE_EXHAUSTED`. Raise `.http({ bodyLimitBytes })` for larger gRPC-Web requests.
- * - The caller's W3C `baggage` is read into the call only when the HTTP server trusts its callers
- *   (`isBaggageTrusted` of `.http(...)`, else `SERVER_IS_BAGGAGE_TRUSTED`, off by default), as
- *   for its own routes; the trace context is read either way.
+ * - The caller's W3C `baggage` is read into the call only when the HTTP server trusts its callers,
+ *   as for its own routes: `isBaggageTrusted` of `.http(...)`, else `SERVER_IS_BAGGAGE_TRUSTED`;
+ *   without either, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides for the `http` kind
+ *   (none by default). The gRPC server's own setting and the `grpc` kind do not count here. The
+ *   trace context is read either way.
  */
 export interface GrpcWeb {
   /** The full path of the route: `/orders-api/grpc-web/:service/:method`; once mounted. */
@@ -74,6 +85,16 @@ class GrpcWebImpl implements GrpcWeb {
   }
 
   /**
+   * Whether the baggage of a browser's call is taken: the HTTP server's own setting, else
+   * `propagation.isTrusted` for the `http` kind, as for the HTTP server's own routes. The route
+   * runs outside a call context, so the kind is given by a context of its own.
+   */
+  private _isBaggageTrusted(http: HttpServerProvider | undefined): boolean {
+    const own = http?.isBaggageTrusted;
+    return own ?? asl.run('http', () => propagation.isTrusted());
+  }
+
+  /**
    * Answers one call: the handler of its method, its body read; a unary answer as bytes, the
    * frames of a server stream as they come.
    */
@@ -104,8 +125,9 @@ class GrpcWebImpl implements GrpcWeb {
         contextValues: createContextValues()
           .set(connectServices.peerKey, request.ip)
           // A browser's call comes through the public HTTP server: its baggage only as trusted
-          // as the server's own routes take it.
-          .set(connectServices.baggageTrustKey, http?.isBaggageTrusted === true),
+          // as the server's own routes take it (the HTTP server's setting, else the core's rule
+          // for the `http` kind), never by the gRPC server's setting or the `grpc` kind.
+          .set(connectServices.baggageTrustKey, this._isBaggageTrusted(http)),
       });
     } catch (e) {
       done.abort();

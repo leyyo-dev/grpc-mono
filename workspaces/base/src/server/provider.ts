@@ -21,7 +21,8 @@ export interface GrpcInbound {
   readonly signal: AbortSignal;
   /**
    * Whether the call's W3C `baggage` metadata is read into its context; left out, the gRPC
-   * server's `isBaggageTrusted`. A transport on another port sets its own (gRPC-Web on the HTTP
+   * server's `isBaggageTrusted`, and without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
+   * decides (none by default). A transport on another port sets its own (gRPC-Web on the HTTP
    * server takes the HTTP server's).
    */
   readonly isBaggageTrusted?: boolean;
@@ -92,9 +93,10 @@ export interface GrpcServerOptions {
   readonly reflection?: boolean;
   /**
    * Whether the context fields of a call's W3C `baggage` metadata are taken into its context
-   * (`propagation.fromHeaders`); `false` by default, so a caller cannot set the tenant, the flags
-   * or the locale of a call. Turn it on for an internal server whose callers are other services
-   * of the cluster. Left out, `GRPC_SERVER_IS_BAGGAGE_TRUSTED` decides. The trace context
+   * (`propagation.fromInbound`), so a caller can set the tenant, the flags or the locale of a
+   * call: turn it on for an internal server whose callers are other services of the cluster.
+   * Left out, `GRPC_SERVER_IS_BAGGAGE_TRUSTED` decides; without either, `PROPAGATION_TRUSTED_KINDS`
+   * of `@leyyo/core` decides (none by default, so `grpc` calls are not trusted). The trace context
    * (`traceparent`) is read either way.
    */
   readonly isBaggageTrusted?: boolean;
@@ -185,12 +187,15 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
-   * Whether the server reads the `baggage` metadata of its callers into their calls:
-   * `isBaggageTrusted` of the setup, else `GRPC_SERVER_IS_BAGGAGE_TRUSTED`, else off.
+   * The server's own answer to whether it reads the `baggage` metadata of its callers into their
+   * calls: `isBaggageTrusted` of the setup, else `GRPC_SERVER_IS_BAGGAGE_TRUSTED`, else
+   * `undefined`, which leaves it to `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
+   * (`propagation.isTrusted`).
    */
-  get isBaggageTrusted(): boolean {
+  get isBaggageTrusted(): boolean | undefined {
     return (
-      this._isBaggageTrusted ?? (config.isLoaded && config.get(GrpcServerConfig).isBaggageTrusted)
+      this._isBaggageTrusted ??
+      (config.isLoaded ? config.get(GrpcServerConfig).isBaggageTrusted : undefined)
     );
   }
 

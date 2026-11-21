@@ -52,9 +52,10 @@ import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at boot
   HTTP error, `UNKNOWN`), and the read limit of gRPC-Web is the smaller of the two. Raise
   `.http({ bodyLimitBytes })` for larger gRPC-Web requests.
 - The caller's W3C `baggage` (context fields marked `propagate`) is read into the call only when
-  the HTTP server trusts its callers (`isBaggageTrusted` of `.http(...)`, else
-  `SERVER_IS_BAGGAGE_TRUSTED`, off by default), as for its own routes; the gRPC server's
-  `isBaggageTrusted` does not count here. The trace context is read either way.
+  the HTTP server trusts its callers, as for its own routes: `isBaggageTrusted` of `.http(...)`,
+  else `SERVER_IS_BAGGAGE_TRUSTED`; without either, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
+  decides for the `http` kind (none by default). The gRPC server's `isBaggageTrusted` and the
+  `grpc` kind do not count here. The trace context is read either way.
 - The caller's address (`ip` of the HTTP request) is the call's peer, so `CALL_REQUEST.ip` has
   it as on the gRPC port.
 - The handler's signal aborts on the deadline the browser gave (`grpc-timeout`), when a server

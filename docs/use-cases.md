@@ -247,8 +247,9 @@ with nestjs-cls, and read them back on the server with no notion of trusted call
 
 **What Leyyo offers.** The client sends the correlation id and the context fields marked
 `propagate` in the W3C `baggage` metadata; the server reads them back only when it trusts its
-callers (`isBaggageTrusted`, off by default; `GRPC_SERVER_IS_BAGGAGE_TRUSTED`). The trace context
-is read either way.
+callers: the transport's own setting wins (`isBaggageTrusted`, `GRPC_SERVER_IS_BAGGAGE_TRUSTED`);
+without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default). The trace
+context is read either way.
 
 ```ts
 GrpcJsServerProvider.create().grpc({ port: 50052, isBaggageTrusted: true }).attach(); // internal
@@ -258,7 +259,7 @@ GrpcJsServerProvider.create().grpc({ port: 50052, isBaggageTrusted: true }).atta
 
 - The context crosses services without code in any handler.
 - A public port cannot inject a tenant or flags; only an internal server opts in.
-- gRPC-Web on the HTTP port follows the HTTP server's `isBaggageTrusted`, as its routes do.
+- gRPC-Web on the HTTP port follows the HTTP server's answer, as its routes do.
 
 ## gRPC-Web for browsers on the HTTP port
 
