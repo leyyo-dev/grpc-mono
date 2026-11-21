@@ -18,7 +18,7 @@ import {
 import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['draft', 'paid', 'shipped'] as const;
 type OrderState = (typeof ITEMS)[number];
 const OrderStateItems: readonly [OrderState, ...OrderState[]] = ITEMS;
