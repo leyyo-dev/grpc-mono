@@ -87,8 +87,8 @@ const CODE_FIRST = [
 const AGAIN = '; npm run test:fix writes the .proto again';
 const AT = 'proto/velo/rentals/v1/rental_service.proto';
 
-describe('[1.1] .proto files', () => {
-  test('[1.1.1] reads the package, nested messages, oneofs, maps, enums and streams', () => {
+describe('[2.2] .proto files', () => {
+  test('[2.2.1] reads the package, nested messages, oneofs, maps, enums and streams', () => {
     const proto = protoFiles.parse(
       [
         'syntax = "proto3";',
