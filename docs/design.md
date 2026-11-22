@@ -85,7 +85,7 @@ context is read either way. A transport on another port decides for its own call
 (`GrpcInbound.isBaggageTrusted`): gRPC-Web on the HTTP server takes the HTTP server's answer
 (its `isBaggageTrusted`, else the core's rule for the `http` kind), as its routes do.
 
-Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md`).
+Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md` of leyyo/common-mono).
 
 Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none.
 
