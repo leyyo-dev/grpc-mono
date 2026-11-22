@@ -135,7 +135,7 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 ```ts
 import { orderServiceNumbers } from '../src/gen/order-service.numbers.ts';
 
-test('[1.1.1] the .proto of OrderApi is up to date', async () => {
+test('[orders-t1] the .proto of OrderApi is up to date', async () => {
   const files = grpcContract.files(OrderApi, orderServiceNumbers);
   await expect(files.proto).toMatchFileSnapshot(`../proto/${files.protoPath}`);
   await expect(files.numbers).toMatchFileSnapshot(`../src/gen/${files.numbersPath}`);

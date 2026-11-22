@@ -5,14 +5,14 @@ import { create, toBinary } from '@bufbuild/protobuf';
 import { grpcStatus } from '@leyyo/grpc';
 import { ErrorInfoSchema } from '../src/gen/google/rpc/error_details_pb.ts';
 
-describe('[15.1] the failure of an error', () => {
+describe('the failure of an error', () => {
   const locked = {
     name: 'OrderLockedError',
     message: 'Sipariş 13 kilitli',
     params: { orderId: 13 },
   };
 
-  test('[15.1.1] names the locale of its message in a google.rpc.LocalizedMessage', () => {
+  test('[grpc-t77] names the locale of its message in a google.rpc.LocalizedMessage', () => {
     const failure = grpcStatus.failureOf(locked, 409, 'tr');
     assert.equal(grpcStatus.localeOf(failure), 'tr');
     testMatch.like(grpcStatus.errorOf(failure), { name: 'OrderLockedError' });
@@ -22,15 +22,15 @@ describe('[15.1] the failure of an error', () => {
     );
   });
 
-  test('[15.1.2] none without a locale, and never for a hidden server error', () => {
+  test('[grpc-t78] none without a locale, and never for a hidden server error', () => {
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(locked, 409)), undefined);
     const hidden = { name: 'InternalError', message: 'Internal error', params: {} };
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(hidden, 500, 'tr')), undefined);
   });
 });
 
-describe('[15.2] broken details', () => {
-  test('[15.2.1] details that are not a google.rpc.Status give a failure without them; nothing throws', () => {
+describe('broken details', () => {
+  test('[grpc-t79] details that are not a google.rpc.Status give a failure without them; nothing throws', () => {
     const junk = new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x0f, 0x0a, 0x99]);
     testMatch.same(grpcStatus.fromStatusBin(14, 'down', junk), {
       code: 14,
@@ -61,8 +61,8 @@ describe('[15.2] broken details', () => {
   });
 });
 
-describe('[15.3] params from a remote server', () => {
-  test('[15.3.1] keys that are names of every object (__proto__, constructor, prototype) are left out', () => {
+describe('params from a remote server', () => {
+  test('[grpc-t80] keys that are names of every object (__proto__, constructor, prototype) are left out', () => {
     const info = create(ErrorInfoSchema, {
       reason: 'X',
       domain: 'leyyo',

@@ -65,11 +65,9 @@ const servers: readonly [string, (options: GrpcServerOptions) => GrpcServerProvi
   ['Connect', (options) => ConnectServerProvider.create().grpc(options).attach()],
 ];
 
-for (const [index, [name, server]] of servers.entries()) {
-  const suite = index + 1;
-
-  describe(`[6.${String(suite)}] the ${name} server with an infra package plugged into the core`, () => {
-    test(`[6.${String(suite)}.1] health answers from the readiness report of healthChecks`, async () => {
+for (const [name, server] of servers) {
+  describe(`the ${name} server with an infra package plugged into the core`, () => {
+    test(`[grpc-t105] health answers from the readiness report of healthChecks`, async () => {
       const infra = testTool.infra();
       infra.status = 'DOWN';
       const clients = await start(server);
@@ -77,7 +75,7 @@ for (const [index, [name, server]] of servers.entries()) {
       assert.equal(down.status, ServingStatus.NOT_SERVING);
     });
 
-    test(`[6.${String(suite)}.2] a DEGRADED report still serves; a DOWN one (a shutdown) does not`, async () => {
+    test(`[grpc-t106] a DEGRADED report still serves; a DOWN one (a shutdown) does not`, async () => {
       const infra = testTool.infra();
       infra.status = 'DEGRADED';
       const clients = await start(server);
@@ -90,7 +88,7 @@ for (const [index, [name, server]] of servers.entries()) {
       );
     });
 
-    test(`[6.${String(suite)}.3] calls are counted by the name of their status, streams once, health not`, async () => {
+    test(`[grpc-t107] calls are counted by the name of their status, streams once, health not`, async () => {
       const infra = testTool.infra();
       const clients = await start(server);
       await clients.suite.call('getOrder', { orderId: 7n });
@@ -120,7 +118,7 @@ for (const [index, [name, server]] of servers.entries()) {
       ]);
     });
 
-    test(`[6.${String(suite)}.4] Watch ends with NOT_SERVING when the server closes`, async () => {
+    test(`[grpc-t108] Watch ends with NOT_SERVING when the server closes`, async () => {
       const clients = await start(server);
       const seen: ServingStatus[] = [];
       const watching = (async () => {
@@ -136,7 +134,7 @@ for (const [index, [name, server]] of servers.entries()) {
       testMatch.same(seen, [ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
     });
 
-    test(`[6.${String(suite)}.5] health: false leaves the health service out`, async () => {
+    test(`[grpc-t109] health: false leaves the health service out`, async () => {
       const clients = await start(server, { health: false });
       await assert.rejects(
         clients.health.call('check', { service: '' }),

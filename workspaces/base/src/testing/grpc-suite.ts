@@ -217,10 +217,8 @@ async function collect<T>(items: AsyncIterable<T>): Promise<T[]> {
   return all;
 }
 
-/** Runs the shared tests as file `file` of the provider's tests. */
-export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
-  const id = (suite: number, test?: number): string =>
-    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
+/** Runs the shared tests (`_file`, the number of the test file, is kept for the callers). */
+export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
   let client: GrpcClient<typeof SuiteService>;
   let health: GrpcClient<typeof Health>;
   let target = '';
@@ -245,8 +243,8 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
     provider.$testClear('grpc-client');
   });
 
-  describe(`${id(1)} gRPC providers`, () => {
-    test(`${id(1, 1)} answers with every kind of field: int64, bytes, enum, map, oneof, lists`, async () => {
+  describe(`gRPC providers`, () => {
+    test(`[grpc-t37] answers with every kind of field: int64, bytes, enum, map, oneof, lists`, async () => {
       const order = await client.call('getOrder', { orderId: 7n }, { metadata: { user: 'ada' } });
       testMatch.same(
         order,
@@ -264,7 +262,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 2)} an error comes back as its own class, with its params`, async () => {
+    test(`[grpc-t38] an error comes back as its own class, with its params`, async () => {
       const failed = client.call('getOrder', { orderId: 13n });
       await assert.rejects(failed, OrderLockedError);
       await assert.rejects(
@@ -275,7 +273,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 3)} the error travels as a standard google.rpc.ErrorInfo, other languages read it`, async () => {
+    test(`[grpc-t39] the error travels as a standard google.rpc.ErrorInfo, other languages read it`, async () => {
       const method = SuiteService.method.getOrder;
       const reply = await provider
         .get(GrpcClientProvider)
@@ -295,7 +293,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       testMatch.same(info.metadata['$json']?.split(','), testMatch.someOf(['orderId', 'lines']));
     });
 
-    test(`${id(1, 4)} the handler runs with the caller's correlation id, metadata and deadline`, async () => {
+    test(`[grpc-t40] the handler runs with the caller's correlation id, metadata and deadline`, async () => {
       const reply = await asl.run(
         'test',
         () => client.call('trace', {}, { metadata: { user: 'ada' } }),
@@ -307,11 +305,11 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(reply.hasDeadline, true);
     });
 
-    test(`${id(1, 5)} a method without a handler is UNIMPLEMENTED`, async () => {
+    test(`[grpc-t41] a method without a handler is UNIMPLEMENTED`, async () => {
       await assert.rejects(client.call('missing', { ms: 1 }), NotImplementedError);
     });
 
-    test(`${id(1, 6)} a passed deadline fails the call and aborts the handler's signal`, async () => {
+    test(`[grpc-t42] a passed deadline fails the call and aborts the handler's signal`, async () => {
       const before = waits.length;
       await assert.rejects(
         client.call('wait', create(WaitRequestSchema, { ms: 2_000 }), { timeoutMs: 100 }),
@@ -322,7 +320,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       });
     });
 
-    test(`${id(1, 7)} the caller's signal cancels the call`, async () => {
+    test(`[grpc-t43] the caller's signal cancels the call`, async () => {
       const controller = new AbortController();
       const call = client.call('wait', { ms: 2_000 }, { signal: controller.signal });
       setTimeout(() => {
@@ -331,12 +329,12 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       await assert.rejects(call, GrpcClientCanceledError);
     });
 
-    test(`${id(1, 9)} a server that cannot be reached is a network error`, async () => {
+    test(`[grpc-t44] a server that cannot be reached is a network error`, async () => {
       const dead = setup.target('dead', '127.0.0.1:1');
       await assert.rejects(dead.call('trace', {}), GrpcClientNetworkError);
     });
 
-    test(`${id(1, 10)} a server stream gives its messages as the handler yields them`, async () => {
+    test(`[grpc-t45] a server stream gives its messages as the handler yields them`, async () => {
       const orders = await collect(client.callServerStream('watch', { orderId: 7n, count: 3 }));
       testMatch.same(
         orders.map((o) => [o.id, o.user]),
@@ -348,7 +346,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 11)} an error of a server stream comes after its messages, as its own class`, async () => {
+    test(`[grpc-t46] an error of a server stream comes after its messages, as its own class`, async () => {
       const users: string[] = [];
       const reading = (async () => {
         for await (const order of client.callServerStream('watch', { orderId: 13n, count: 5 })) {
@@ -359,12 +357,12 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       testMatch.same(users, ['server-stream:0', 'server-stream:1']);
     });
 
-    test(`${id(1, 12)} a client stream sends its messages as they come and gets one answer`, async () => {
+    test(`[grpc-t47] a client stream sends its messages as they come and gets one answer`, async () => {
       const sum = await client.callClientStream('sum', lines());
       testMatch.same([sum.sku, sum.quantity], ['a,b,c', 6]);
     });
 
-    test(`${id(1, 13)} a bidi stream sends and reads at the same time`, async () => {
+    test(`[grpc-t48] a bidi stream sends and reads at the same time`, async () => {
       const echoed = await collect(client.callBidiStream('echo', lines()));
       testMatch.same(
         echoed.map((l) => [l.sku, l.quantity]),
@@ -376,7 +374,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 14)} leaving a server stream early cancels it; the handler's signal aborts`, async () => {
+    test(`[grpc-t49] leaving a server stream early cancels it; the handler's signal aborts`, async () => {
       const before = waits.length;
       const users: string[] = [];
       for await (const order of client.callServerStream('watch', { orderId: 1n, count: 0 })) {
@@ -391,7 +389,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       });
     });
 
-    test(`${id(1, 15)} the call fields of the context say the service, the method and the type`, async () => {
+    test(`[grpc-t50] the call fields of the context say the service, the method and the type`, async () => {
       const reply = await client.call('trace', {});
       testMatch.same(
         [reply.callService, reply.callMethod, reply.callType],
@@ -399,7 +397,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 17)} middleware reads the metadata and the address as CALL_REQUEST`, async () => {
+    test(`[grpc-t51] middleware reads the metadata and the address as CALL_REQUEST`, async () => {
       const reply = await client.call('trace', {}, { metadata: { user: 'ada' } });
       assert.equal(reply.metadata['suite-request-user'], 'ada');
       // A plain address without its port; Connect gives none (todo [12]).
@@ -409,7 +407,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       );
     });
 
-    test(`${id(1, 18)} an error answers in the language the middleware set for the call`, async () => {
+    test(`[grpc-t52] an error answers in the language the middleware set for the call`, async () => {
       errorTexts.use(
         new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
       );
@@ -424,7 +422,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       }
     });
 
-    test(`${id(1, 19)} the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
+    test(`[grpc-t53] the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
       errorTexts.use(
         new MapErrorTextSource({ pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' } }),
       );
@@ -456,7 +454,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       }
     });
 
-    test(`${id(1, 16)} the propagated context fields reach the handler, in the baggage metadata`, async () => {
+    test(`[grpc-t54] the propagated context fields reach the handler, in the baggage metadata`, async () => {
       const reply = await asl.run('test', () => {
         suiteTenant.set('tenantId', 't-8');
         return client.call('trace', {});
@@ -465,7 +463,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(reply.metadata['suite-tenant'], 't-8');
     });
 
-    test(`${id(1, 20)} a client or bidi stream whose source throws fails with that error, as it is`, async () => {
+    test(`[grpc-t55] a client or bidi stream whose source throws fails with that error, as it is`, async () => {
       const thrown = new OrderLockedError({ orderId: 21, user: 'ada', lines: [] });
       async function* broken(): AsyncIterable<MessageInitShape<typeof LineSchema>> {
         yield* lines();
@@ -484,7 +482,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(failed, thrown);
     });
 
-    test(`${id(1, 21)} a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {
+    test(`[grpc-t56] a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {
       const before = waits.length;
       const users: string[] = [];
       for await (const order of client.callServerStream('watch', { orderId: 66n, count: 0 })) {
@@ -503,7 +501,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(order.id, 7n);
     });
 
-    test(`${id(1, 22)} the baggage of a call is read only when its transport trusts the caller`, async () => {
+    test(`[grpc-t57] the baggage of a call is read only when its transport trusts the caller`, async () => {
       const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
       const method = SuiteService.method.trace;
       const tenantOf = async (isBaggageTrusted: boolean | undefined): Promise<string> => {
@@ -524,7 +522,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(await tenantOf(false), '');
     });
 
-    test(`${id(1, 24)} a call that set a language names it in the content-language response header`, async () => {
+    test(`[grpc-t58] a call that set a language names it in the content-language response header`, async () => {
       const route = grpcServer.routes.find((r) => r.service.typeName === SuiteService.typeName);
       const method = SuiteService.method.getOrder;
       const metadataOf = async (
@@ -546,7 +544,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(await rawHeaderOf(target, undefined), undefined);
     });
 
-    test(`${id(1, 23)} a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
+    test(`[grpc-t59] a stream iterated late keeps the deadline of the call, not one from its opening`, async () => {
       const stream = client.callServerStream(
         'watch',
         { orderId: 1n, count: 0 },
@@ -564,7 +562,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.ok(performance.now() - startedAt < 250);
     });
 
-    test(`${id(1, 25)} a second listen gets the address of the first; the provider never binds twice`, async () => {
+    test(`[grpc-t60] a second listen gets the address of the first; the provider never binds twice`, async () => {
       const server = provider.find(GrpcServerProvider);
       assert.ok(server !== undefined);
       const listened = vi.spyOn(server, 'listen');
@@ -579,7 +577,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       }
     });
   });
-  describe(`${id(2)} the health protocol, grpc.health.v1`, () => {
+  describe(`the health protocol, grpc.health.v1`, () => {
     /**
      * Plugs into `healthChecks` of the core a health package whose readiness report says `status`,
      * or fails, in place of the one the application plugs in.
@@ -599,18 +597,18 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       healthChecks.$testReset();
     });
 
-    test(`${id(2, 1)} the whole server, "", is SERVING while it runs`, async () => {
+    test(`[grpc-t61] the whole server, "", is SERVING while it runs`, async () => {
       const reply = await health.call('check', { service: '' });
       assert.equal(reply.status, ServingStatus.SERVING);
     });
 
-    test(`${id(2, 2)} a mounted service is SERVING, the health service too`, async () => {
+    test(`[grpc-t62] a mounted service is SERVING, the health service too`, async () => {
       const suite = await health.call('check', { service: 'leyyo.grpc.suite.SuiteService' });
       const own = await health.call('check', { service: 'grpc.health.v1.Health' });
       testMatch.same([suite.status, own.status], [ServingStatus.SERVING, ServingStatus.SERVING]);
     });
 
-    test(`${id(2, 3)} a service the server does not serve is NOT_FOUND`, async () => {
+    test(`[grpc-t63] a service the server does not serve is NOT_FOUND`, async () => {
       const method = Health.method.check;
       const reply = await provider
         .get(GrpcClientProvider)
@@ -623,7 +621,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       assert.equal(reply.failure.code, 5);
     });
 
-    test(`${id(2, 4)} the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
+    test(`[grpc-t64] the readiness report decides: UP and DEGRADED serve, DOWN and a failed report do not`, async () => {
       const statuses: ServingStatus[] = [];
       for (const status of ['UP', 'DEGRADED', 'DOWN', new ServiceUnavailableError()]) {
         report(status);
@@ -637,7 +635,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       ]);
     });
 
-    test(`${id(2, 5)} Watch answers the status now, then each change, on the open stream`, async () => {
+    test(`[grpc-t65] Watch answers the status now, then each change, on the open stream`, async () => {
       grpcHealth.$testReset(10);
       report('UP');
       const seen: ServingStatus[] = [];
@@ -652,7 +650,7 @@ export function grpcSuite(file: number, setup: GrpcSuiteSetup): void {
       testMatch.same(seen, [ServingStatus.SERVING, ServingStatus.NOT_SERVING]);
     });
 
-    test(`${id(2, 6)} Watch of an unknown service answers SERVICE_UNKNOWN`, async () => {
+    test(`[grpc-t66] Watch of an unknown service answers SERVICE_UNKNOWN`, async () => {
       for await (const reply of health.callServerStream('watch', { service: 'nope.v1.Missing' })) {
         assert.equal(reply.status, ServingStatus.SERVICE_UNKNOWN);
         break;

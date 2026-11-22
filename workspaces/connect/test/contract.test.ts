@@ -147,8 +147,8 @@ function bufLint(dir: string): string {
   return error === undefined ? '' : String((error as { stdout: Buffer }).stdout);
 }
 
-describe('[10.1] the .proto of a contract', () => {
-  test('[10.1.1] maps every field type, keeps the given numbers and compiles with buf', () => {
+describe('the .proto of a contract', () => {
+  test('[grpc-t88] maps every field type, keeps the given numbers and compiles with buf', () => {
     const files = grpcContract.files(OrderApi, numbers);
     assert.equal(files.protoPath, 'shop/v1/order_service.proto');
     assert.equal(files.numbersPath, 'order-service.numbers.ts');
@@ -185,7 +185,7 @@ describe('[10.1] the .proto of a contract', () => {
     assert.equal(bufLint(dir), '');
   }, 60_000);
 
-  test('[10.1.2] a removed field gives its number up for good; a new one takes the next', () => {
+  test('[grpc-t89] a removed field gives its number up for good; a new one takes the next', () => {
     const changed: ProtoNumbers = {
       ...numbers,
       messages: {
@@ -245,8 +245,8 @@ class StockApi {
   }
 }
 
-describe('[10.4] comments of a contract', () => {
-  test('[10.4.1] the doc decorators become the comments, which buf lint asks for', () => {
+describe('comments of a contract', () => {
+  test('[grpc-t90] the doc decorators become the comments, which buf lint asks for', () => {
     const files = grpcContract.files(StockApi);
     assert.ok(files.proto.includes('// The stock of the shop.\nservice StockService {'));
     assert.ok(files.proto.includes('  // How many of an item are left.\n  rpc GetStock('));
@@ -273,11 +273,9 @@ const pairs: readonly [string, () => GrpcServerProvider, () => GrpcClientProvide
   ],
 ];
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 2;
-
-  describe(`[10.${String(suite)}] a contract served by ${tech}`, () => {
-    test(`[10.${String(suite)}.1] the handler takes and gives DTOs; a client of its service gets DTO data`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe(`a contract served by ${tech}`, () => {
+    test(`[grpc-t91] the handler takes and gives DTOs; a client of its service gets DTO data`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -308,7 +306,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       testMatch.same(lines, [1, 2]);
     });
 
-    test(`[10.${String(suite)}.2] a client of the contract sends and gets DTO data`, async () => {
+    test(`[grpc-t92] a client of the contract sends and gets DTO data`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -340,8 +338,8 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   });
 }
 
-describe('[10.5] dates of a contract', () => {
-  test('[10.5.1] a date before 1970 keeps its nanos positive; one that is no date is an input error', () => {
+describe('dates of a contract', () => {
+  test('[grpc-t93] a date before 1970 keeps its nanos positive; one that is no date is an input error', () => {
     const view = grpcContract.viewOf(OrderApi);
     const schema = view.service.method['getOrder']?.output;
     assert.notEqual(schema, undefined);
@@ -373,8 +371,8 @@ describe('[10.5] dates of a contract', () => {
   });
 });
 
-describe('[10.6] the server after a close', () => {
-  test('[10.6.1] close forgets the handlers and the routes, so a mount starts anew', async () => {
+describe('the server after a close', () => {
+  test('[grpc-t94] close forgets the handlers and the routes, so a mount starts anew', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().attach();
     grpcServer.mount({ controllers: [OrderGrpc] });

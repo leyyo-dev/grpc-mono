@@ -158,6 +158,9 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
   defineEndpoint<GrpcMethodSpec>({
     fqn: 'leyyo.grpc.GrpcMethod',
     context: 'grpc',
+    // Proto first: the .proto types the requests and the answers; the server decodes the messages
+    // and restores the answers by their schema (common-145).
+    typedBySchema: true,
     validate: ({ name }) => {
       if (!/^[a-z][A-Za-z0-9]*$/.test(name)) {
         throw setupError(

@@ -83,11 +83,9 @@ const pairs: readonly [
   ],
 ];
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 1;
-
-  describe(`[9.${String(suite)}] server reflection of ${tech}`, () => {
-    test(`[9.${String(suite)}.1] lists the services and gives the file of a symbol with its dependencies`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe(`server reflection of ${tech}`, () => {
+    test(`[grpc-t111] lists the services and gives the file of a symbol with its dependencies`, async () => {
       const [list, file, missing] = await ask(server, client, true, [
         { case: 'listServices', value: '' },
         { case: 'fileContainingSymbol', value: `${SERVICE}.GetOrder` },
@@ -116,7 +114,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       assert.equal(missing?.messageResponse.case, 'errorResponse');
     });
 
-    test(`[9.${String(suite)}.2] off by default: the reflection service is not served`, async () => {
+    test(`[grpc-t112] off by default: the reflection service is not served`, async () => {
       await assert.rejects(ask(server, client, false, [{ case: 'listServices', value: '' }]));
     });
   });

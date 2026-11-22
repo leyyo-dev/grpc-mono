@@ -19,8 +19,8 @@ grpcSuite(2, {
   target: (name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach(),
 });
 
-describe('[2.3] the signal of a grpc-js call', () => {
-  test('[2.3.1] an aborted signal cancels at once; an ended call leaves no listener', async () => {
+describe('the signal of a grpc-js call', () => {
+  test('[grpc-t118] an aborted signal cancels at once; an ended call leaves no listener', async () => {
     // The server and the client provider of the suite above.
     const channel = provider
       .get(GrpcClientProvider)
@@ -68,7 +68,7 @@ class RouteServer extends GrpcJsServerProvider {
   }
 }
 
-describe('[2.4] a route that fails under grpc-js', () => {
+describe('a route that fails under grpc-js', () => {
   /** Serves `handle` for every method of the suite's service; returns the channel to it. */
   async function serve(
     handle: GrpcServiceRoute['handle'],
@@ -103,7 +103,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     };
   }
 
-  test('[2.4.1] a client stream whose answer fails is INTERNAL at once, not at its deadline', async () => {
+  test('[grpc-t119] a client stream whose answer fails is INTERNAL at once, not at its deadline', async () => {
     const { channel, close } = await serve(() => Promise.resolve(failing()));
     const method = SuiteService.method.sum;
     const none: AsyncIterable<never> = {
@@ -118,7 +118,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     await close();
   });
 
-  test('[2.4.2] a route that throws still answers a unary call, INTERNAL', async () => {
+  test('[grpc-t120] a route that throws still answers a unary call, INTERNAL', async () => {
     const { channel, close } = await serve(() => Promise.reject(new ServiceUnavailableError()));
     const method = SuiteService.method.getOrder;
     const reply = await channel.unary(method, create(method.input, {}), {
@@ -129,7 +129,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     await close();
   });
 
-  test('[2.4.3] a server stream whose messages fail is ended INTERNAL; nothing escapes', async () => {
+  test('[grpc-t121] a server stream whose messages fail is ended INTERNAL; nothing escapes', async () => {
     const { channel, close } = await serve(() => Promise.resolve(failing()));
     const method = SuiteService.method.watch;
     const stream = channel.serverStream(method, create(method.input, {}), {
@@ -171,7 +171,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     };
   }
 
-  test('[2.4.4] a client stream the server ends first stops pumping and gives its requests back', async () => {
+  test('[grpc-t122] a client stream the server ends first stops pumping and gives its requests back', async () => {
     const method = SuiteService.method.sum;
     // Answers at once, without reading the requests.
     const { channel, close } = await serve(() =>
@@ -189,7 +189,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     await close();
   });
 
-  test('[2.4.5] requests that fail cancel the call and reject it with their own error', async () => {
+  test('[grpc-t123] requests that fail cancel the call and reject it with their own error', async () => {
     const method = SuiteService.method.sum;
     const { channel, close } = await serve(() => new Promise<never>(() => undefined));
     const broken = new TypeError('the source broke');
@@ -219,7 +219,7 @@ describe('[2.4] a route that fails under grpc-js', () => {
     await close();
   });
 
-  test('[2.4.6] a stream opened late keeps the deadline it was given', async () => {
+  test('[grpc-t124] a stream opened late keeps the deadline it was given', async () => {
     const { channel, close } = await serve(() => new Promise<never>(() => undefined));
     const method = SuiteService.method.watch;
     const stream = channel.serverStream(method, create(method.input, {}), {
@@ -238,8 +238,8 @@ describe('[2.4] a route that fails under grpc-js', () => {
   });
 });
 
-describe('[2.5] the baggage trust of a grpc-js server', () => {
-  test('[2.5.1] GRPC_SERVER_IS_BAGGAGE_TRUSTED decides when the setup leaves it out', () => {
+describe('the baggage trust of a grpc-js server', () => {
+  test('[grpc-t125] GRPC_SERVER_IS_BAGGAGE_TRUSTED decides when the setup leaves it out', () => {
     provider.$testClear('grpc-server');
     try {
       const plain = GrpcJsServerProvider.create().grpc({ port: 0 }).attach();
@@ -256,8 +256,8 @@ describe('[2.5] the baggage trust of a grpc-js server', () => {
   });
 });
 
-describe('[2.6] the HTTP/2 server of grpc-js', () => {
-  test('[2.6.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
+describe('the HTTP/2 server of grpc-js', () => {
+  test('[grpc-t126] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
     const server = new RouteServer();
     await server.listen();
     const logged: unknown[] = [];

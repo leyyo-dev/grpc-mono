@@ -42,11 +42,9 @@ const pairs: readonly [string, () => GrpcServerProvider, () => GrpcClientProvide
   ],
 ];
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 1;
-
-  describe(`[11.${String(suite)}] protovalidate rules of ${tech}`, () => {
-    test(`[11.${String(suite)}.1] a request that keeps the rules is served; one that breaks them is INVALID_ARGUMENT`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe(`protovalidate rules of ${tech}`, () => {
+    test(`[grpc-t117] a request that keeps the rules is served; one that breaks them is INVALID_ARGUMENT`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [CheckedGrpc] });

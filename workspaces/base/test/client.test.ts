@@ -131,8 +131,8 @@ async function* broken(error: unknown): AsyncIterable<{ sku: string; quantity: n
   throw error;
 }
 
-describe('[16.1] the errors and the limits of a call', () => {
-  test('[16.1.1] an answered error is kept only when it fits the status, with the duration', async () => {
+describe('the errors and the limits of a call', () => {
+  test('[grpc-t67] an answered error is kept only when it fits the status, with the duration', async () => {
     const client = attached();
     const failedWith = async (name: string, status: number): Promise<unknown> => {
       channel.reply = {
@@ -156,7 +156,7 @@ describe('[16.1] the errors and the limits of a call', () => {
     assert.ok((await failedWith('NotFoundError', 404)) instanceof NotFoundError);
   });
 
-  test('[16.1.2] a call made in a handler ends with the inbound call: its deadline and its cancel', async () => {
+  test('[grpc-t68] a call made in a handler ends with the inbound call: its deadline and its cancel', async () => {
     const client = attached();
     const inbound = new AbortController();
     await asl.run('test', async () => {
@@ -177,7 +177,7 @@ describe('[16.1] the errors and the limits of a call', () => {
     assert.equal(channel.requests.at(-1)?.signal, undefined);
   });
 
-  test('[16.1.3] a client or bidi stream whose source throws fails with that error, as it is', async () => {
+  test('[grpc-t69] a client or bidi stream whose source throws fails with that error, as it is', async () => {
     const client = attached();
     const thrown = new ConflictError({ reason: 'source' });
     await assert.rejects(client.callClientStream('sum', broken(thrown)), (e: unknown) => {

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc-web",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "gRPC-Web of the Leyyo platform: browsers call the gRPC services of @leyyo/grpc on the port of the HTTP server (@leyyo/server), through Connect-ES",
   "keywords": [
     "leyyo",
@@ -56,14 +56,14 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/core": "^2.0.55",
+    "@leyyo/core": "^2.0.77",
     "@leyyo/grpc": "^2.0.0",
     "@leyyo/grpc-connect": "^2.0.0",
     "@leyyo/server": "^2.0.0"
   },
   "devDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/core": "^2.0.55",
+    "@leyyo/core": "^2.0.77",
     "@leyyo/grpc": "*",
     "@leyyo/grpc-connect": "*",
     "@leyyo/server": "^2.0.0"

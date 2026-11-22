@@ -73,11 +73,9 @@ const pairs: readonly [
   ],
 ];
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 1;
-
-  describe(`[7.${String(suite)}] call endpoints of ${tech} on the hub`, () => {
-    test(`[7.${String(suite)}.1] the served methods and the client's methods go up by their template when the hub starts`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe(`call endpoints of ${tech} on the hub`, () => {
+    test(`[grpc-t99] the served methods and the client's methods go up by their template when the hub starts`, async () => {
       config.load({
         sources: [testTool.source({ LOG_SHOULD_FETCH_ON_START: 'false' })],
       });
@@ -109,7 +107,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       });
     });
 
-    test(`[7.${String(suite)}.2] a call is observed once on both sides, metadata only`, async () => {
+    test(`[grpc-t100] a call is observed once on both sides, metadata only`, async () => {
       const central = testTool.transport();
       hub.use(central);
       const suiteClient = await start(server, client);
@@ -126,7 +124,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       }
     });
 
-    test(`[7.${String(suite)}.3] the refresh sends again only the endpoints used since the last one`, async () => {
+    test(`[grpc-t101] the refresh sends again only the endpoints used since the last one`, async () => {
       const central = testTool.transport();
       hub.use(central);
       const suiteClient = await start(server, client);
@@ -141,7 +139,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       ]);
     });
 
-    test(`[7.${String(suite)}.4] the remote option is the remote of the client's endpoints`, () => {
+    test(`[grpc-t102] the remote option is the remote of the client's endpoints`, () => {
       client({ timeoutMs: 5_000 });
       GrpcClient.create('billing')
         .service(SuiteService)
@@ -153,7 +151,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       testMatch.same(new Set(remotes), new Set(['billing-service']));
     });
 
-    test(`[7.${String(suite)}.5] without the option the remote is the first label of a name host`, () => {
+    test(`[grpc-t103] without the option the remote is the first label of a name host`, () => {
       client({ timeoutMs: 5_000 });
       const cluster = GrpcClient.create('cluster')
         .service(SuiteService)
@@ -169,7 +167,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       testMatch.same(new Set(remotesOf('short')), new Set(['order-service']));
     });
 
-    test(`[7.${String(suite)}.6] an IP address or localhost gives no remote`, () => {
+    test(`[grpc-t104] an IP address or localhost gives no remote`, () => {
       client({ timeoutMs: 5_000 });
       const targets = ['127.0.0.1:50052', 'localhost:50052', '[::1]:50052'];
       for (const [i, target] of targets.entries()) {

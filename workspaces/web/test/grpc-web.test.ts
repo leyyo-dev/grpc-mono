@@ -56,8 +56,8 @@ async function start(): Promise<MemoryHttpProvider> {
 
 const getOrder = SuiteService.method.getOrder;
 
-describe('[1.2] gRPC-Web on the HTTP server', () => {
-  test('[1.2.1] a browser call of a unary method is answered with its message and trailers', async () => {
+describe('gRPC-Web on the HTTP server', () => {
+  test('[grpc-t128] a browser call of a unary method is answered with its message and trailers', async () => {
     const http = await start();
     assert.equal(grpcWeb.path, '/orders-api/grpc-web/:service/:method');
     const reply = await http.inject({
@@ -75,7 +75,7 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     assert.ok(new TextDecoder().decode(trailers.bytes).includes('grpc-status: 0'));
   });
 
-  test('[1.2.2] an error of the handler is a grpc-status in the answer; an unknown method is 404', async () => {
+  test('[grpc-t129] an error of the handler is a grpc-status in the answer; an unknown method is 404', async () => {
     const http = await start();
     const locked = await http.inject({
       method: 'POST',
@@ -98,7 +98,7 @@ describe('[1.2] gRPC-Web on the HTTP server', () => {
     assert.equal(missing.status, 404);
   });
 
-  test("[1.2.3] the caller's address reaches the handler; the message limits of the gRPC server hold", async () => {
+  test("[grpc-t130] the caller's address reaches the handler; the message limits of the gRPC server hold", async () => {
     const routes: HttpProviderRoute[] = [];
     const addRoute = httpServer.addRoute.bind(httpServer);
     vi.spyOn(httpServer, 'addRoute').mockImplementation((route) => {
@@ -198,8 +198,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 const watch = SuiteService.method.watch;
 const trace = SuiteService.method.trace;
 
-describe('[1.3] gRPC-Web streams and guards', () => {
-  test('[1.3.1] a server stream sends its frames before it ends and stops when the client leaves', async () => {
+describe('gRPC-Web streams and guards', () => {
+  test('[grpc-t131] a server stream sends its frames before it ends and stops when the client leaves', async () => {
     const handled = vi.spyOn(grpcMetrics, 'handled');
     const call = await startRoute();
     // An endless stream: count 0 sends a message every 20 ms until the call ends.
@@ -231,7 +231,7 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     });
   });
 
-  test('[1.3.2] a mount after a close serves the new routes, also when as many as before', async () => {
+  test('[grpc-t132] a mount after a close serves the new routes, also when as many as before', async () => {
     const call = await startRoute();
     const getOrderBody = frame(
       0,
@@ -250,7 +250,7 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     assert.ok(handle.mock.calls.length > 0);
   });
 
-  test("[1.3.3] the caller's baggage is read only when the HTTP server trusts its callers", async () => {
+  test("[grpc-t133] the caller's baggage is read only when the HTTP server trusts its callers", async () => {
     const tenantOf = (reply: HttpReply): string | undefined => {
       const [message] = framesOf(reply.body as Uint8Array);
       return fromBinary(trace.output, message?.bytes ?? new Uint8Array()).metadata['suite-tenant'];
@@ -268,7 +268,7 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     assert.equal(tenantOf(await trusted('Trace', body, baggage)), 't-w');
   });
 
-  test('[1.3.4] a request is read within the body limit of the HTTP server when it is smaller', async () => {
+  test('[grpc-t134] a request is read within the body limit of the HTTP server when it is smaller', async () => {
     const call = await startRoute({ bodyLimitBytes: 64 });
     const big = toBinary(getOrder.input, create(getOrder.input, { orderId: 7n }));
     const refused = await call(
@@ -281,7 +281,7 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     assert.equal(refused.headers['grpc-status'] ?? /grpc-status: (\d+)/.exec(text)?.[1], '8');
   });
 
-  test('[1.3.5] a call that set a language names it in Content-Language; one without names none', async () => {
+  test('[grpc-t135] a call that set a language names it in Content-Language; one without names none', async () => {
     const http = await start();
     const ask = (headers: Record<string, string>): Promise<HttpReply> =>
       http.inject({
@@ -294,7 +294,7 @@ describe('[1.3] gRPC-Web streams and guards', () => {
     assert.equal((await ask({})).headers['content-language'], undefined);
   });
 
-  test('[1.3.6] without a setting of its own, PROPAGATION_TRUSTED_KINDS decides; grpc never opens gRPC-Web', async () => {
+  test('[grpc-t136] without a setting of its own, PROPAGATION_TRUSTED_KINDS decides; grpc never opens gRPC-Web', async () => {
     const baggage = { baggage: 'leyyo.grpc.suite.Tenant.tenantId=%22t-k%22' };
     const body = frame(0, toBinary(trace.input, create(trace.input, {})));
     // Neither the HTTP server nor the gRPC server of startRoute sets isBaggageTrusted.

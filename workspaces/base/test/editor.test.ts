@@ -87,8 +87,8 @@ const CODE_FIRST = [
 const AGAIN = '; npm run test:fix writes the .proto again';
 const AT = 'proto/velo/rentals/v1/rental_service.proto';
 
-describe('[2.2] .proto files', () => {
-  test('[2.2.1] reads the package, nested messages, oneofs, maps, enums and streams', () => {
+describe('.proto files', () => {
+  test('[grpc-t70] reads the package, nested messages, oneofs, maps, enums and streams', () => {
     const proto = protoFiles.parse(
       [
         'syntax = "proto3";',
@@ -131,8 +131,8 @@ describe('[2.2] .proto files', () => {
   });
 });
 
-describe('[2.1] gRPC editor', () => {
-  test('[2.1.1] compares a code-first contract with the .proto its test writes', () => {
+describe('gRPC editor', () => {
+  test('[grpc-t71] compares a code-first contract with the .proto its test writes', () => {
     const service = editorServiceOf({ 'src/rental.grpc-api.ts': CODE_FIRST, [AT]: PROTO });
     assert.deepEqual(findingsOf(editor, service, 'src/rental.grpc-api.ts'), [
       `leyyo.grpc.stream: WatchRentals streams 'server' here and 'none' in ${AT}${AGAIN}`,
@@ -154,7 +154,7 @@ describe('[2.1] gRPC editor', () => {
     );
   });
 
-  test('[2.1.2] warns when the .proto of a code-first contract is not written yet', () => {
+  test('[grpc-t72] warns when the .proto of a code-first contract is not written yet', () => {
     const service = editorServiceOf({ 'src/rental.grpc-api.ts': CODE_FIRST });
     assert.deepEqual(findingsOf(editor, service, 'src/rental.grpc-api.ts'), [
       `leyyo.grpc.proto: velo.rentals.v1.RentalService has no .proto at ${AT}; npm run test:fix writes it`,
@@ -168,7 +168,7 @@ describe('[2.1] gRPC editor', () => {
     ]);
   });
 
-  test('[2.1.3] checks the DTOs of a bound contract in their own files, with fixes', () => {
+  test('[grpc-t73] checks the DTOs of a bound contract in their own files, with fixes', () => {
     const dto = [
       "import { Field } from '@leyyo/core';",
       '',
@@ -254,7 +254,7 @@ describe('[2.1] gRPC editor', () => {
     ]);
   });
 
-  test('[2.1.4] leaves a bound contract alone when its .proto is not in the package', () => {
+  test('[grpc-t74] leaves a bound contract alone when its .proto is not in the package', () => {
     const service = editorServiceOf({
       'src/api.ts': [
         "import { GrpcApi, Rpc, rpcContract } from '@leyyo/grpc';",
@@ -272,7 +272,7 @@ describe('[2.1] gRPC editor', () => {
     assert.deepEqual(findingsOf(editor, service, 'src/other.dto.ts'), []);
   });
 
-  test('[2.1.5] is declared for @leyyo/cli-ts in the package.json of @leyyo/grpc', () => {
+  test('[grpc-t75] is declared for @leyyo/cli-ts in the package.json of @leyyo/grpc', () => {
     const connect = fileURLToPath(new URL('../../connect', import.meta.url));
     const found = editorEntries.declared(connect).find((e) => e.pkg === '@leyyo/grpc');
     assert.equal(found?.file.replaceAll(path.sep, '/').endsWith('/dist/editor/index.js'), true);

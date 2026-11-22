@@ -53,11 +53,9 @@ const pairs: readonly [string, (tls: GrpcTls) => GrpcServerProvider, () => GrpcC
   ],
 ];
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 1;
-
-  describe.skipIf(certs === undefined)(`[8.${String(suite)}] TLS of ${tech}`, () => {
-    test(`[8.${String(suite)}.1] a call over TLS checks the server against the given CA`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe.skipIf(certs === undefined)(`TLS of ${tech}`, () => {
+    test(`[grpc-t113] a call over TLS checks the server against the given CA`, async () => {
       if (certs === undefined) return;
       const suiteClient = await start(
         server,
@@ -69,7 +67,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       assert.equal(order.id, 7n);
     });
 
-    test(`[8.${String(suite)}.2] a server it cannot trust fails the call`, async () => {
+    test(`[grpc-t114] a server it cannot trust fails the call`, async () => {
       if (certs === undefined) return;
       const suiteClient = await start(
         server,
@@ -80,7 +78,7 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
       await assert.rejects(suiteClient.call('getOrder', { orderId: 7n }));
     });
 
-    test(`[8.${String(suite)}.3] mutual TLS: the client shows its certificate, one without it fails`, async () => {
+    test(`[grpc-t115] mutual TLS: the client shows its certificate, one without it fails`, async () => {
       if (certs === undefined) return;
       const mutual: GrpcTls = {
         cert: certs.serverCert,
@@ -104,8 +102,8 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   });
 }
 
-describe('[8.3] TLS options', () => {
-  test('[8.3.1] wrong options are developer errors', () => {
+describe('TLS options', () => {
+  test('[grpc-t116] wrong options are developer errors', () => {
     assert.equal(
       testTool.codeOf(() =>
         GrpcJsServerProvider.create()

@@ -31,8 +31,8 @@ class IdleServer extends ConnectServerProvider {
   }
 }
 
-describe('[5.3] the HTTP/2 server of Connect', () => {
-  test('[5.3.1] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
+describe('the HTTP/2 server of Connect', () => {
+  test('[grpc-t86] an error of the server after it listens (EMFILE on accept) is logged, never thrown', async () => {
     const server = new ListeningServer();
     await server.listen();
     // Without a listener, emitting 'error' throws: an uncaught exception that ends the process.
@@ -40,7 +40,7 @@ describe('[5.3] the HTTP/2 server of Connect', () => {
     await server.close();
   });
 
-  test('[5.3.2] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
+  test('[grpc-t87] a connection left idle is closed after idleTimeoutMs; 5 minutes by default', async () => {
     assert.equal(new IdleServer().idleTimeoutMs, 300_000);
     assert.equal(new IdleServer().isBaggageTrusted, undefined);
     assert.throws(() => new IdleServer(-1), DeveloperError);

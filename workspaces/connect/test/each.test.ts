@@ -65,11 +65,9 @@ async function* lines(): AsyncIterable<{ sku: string; quantity: number }> {
   }
 }
 
-for (const [index, [tech, server, client]] of pairs.entries()) {
-  const suite = index + 1;
-
-  describe(`[12.${String(suite)}] a bidi handler per request on ${tech}`, () => {
-    test(`[12.${String(suite)}.1] each request runs in its own fork of the call; its answers go out in order`, async () => {
+for (const [tech, server, client] of pairs) {
+  describe(`a bidi handler per request on ${tech}`, () => {
+    test(`[grpc-t97] each request runs in its own fork of the call; its answers go out in order`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [EachGrpc] });
@@ -92,8 +90,8 @@ for (const [index, [tech, server, client]] of pairs.entries()) {
   });
 }
 
-describe('[12.3] each only on bidi', () => {
-  test('[12.3.1] each on another kind of method is a developer error', () => {
+describe('each only on bidi', () => {
+  test('[grpc-t98] each on another kind of method is a developer error', () => {
     GrpcJsServerProvider.create().grpc({ port: 0 }).attach();
     assert.throws(
       () => grpcServer.mount({ controllers: [WrongGrpc] }),

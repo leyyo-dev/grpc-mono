@@ -48,8 +48,8 @@ afterEach(async () => {
   provider.$testClear('grpc-client');
 });
 
-describe('[13.1] duration thresholds of a client', () => {
-  test('[13.1.1] a slow call is logged by its kind; a failed one carries its duration', async () => {
+describe('duration thresholds of a client', () => {
+  test('[grpc-t95] a slow call is logged by its kind; a failed one carries its duration', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({ sources: [source({ LOG_FORMAT: 'json' })] });
@@ -90,7 +90,7 @@ describe('[13.1] duration thresholds of a client', () => {
     assert.equal(typeof timedOut.params['durationMs'], 'number');
   });
 
-  test('[13.1.2] a threshold that is not a positive whole number is a developer error', () => {
+  test('[grpc-t96] a threshold that is not a positive whole number is a developer error', () => {
     assert.throws(
       () =>
         ConnectClientProvider.create()

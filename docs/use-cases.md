@@ -46,6 +46,8 @@ export class OrderGrpc {
 the `grpc-server` area listens on its own port (50052 by default) and does not need the HTTP
 server. A service may run both.
 
+**grpc-u22**
+
 ## Two gRPC libraries behind one API, tested against each other (2026-11-06)
 
 **Situation.** One team wants the official `@grpc/grpc-js`; another wants Connect-ES, which also
@@ -78,6 +80,8 @@ ConnectClientProvider.create().connect({}).client({ timeoutMs: 5_000 }).attach()
   is proved between the two.
 - Both run on the descriptors of protobuf-es v2 (`buf generate`): no `@grpc/proto-loader`, no
   `grpc-tools`, and plain TypeScript types for the messages.
+
+**grpc-u23**
 
 ## Code first: the `.proto` written from DTOs, with stable field numbers
 
@@ -123,6 +127,8 @@ lists and maps. A contract can also stand for a service generated from another `
 (`@GrpcApi(name, { service })`): its DTOs become that service's messages as they are and no
 `.proto` is written; `leyyo generate grpc-api --from-proto` writes such a contract.
 
+**grpc-u24**
+
 ## Requests checked against protovalidate rules
 
 **Situation.** The `.proto` is shared with teams in other languages, and its field rules
@@ -142,6 +148,8 @@ calls `@bufbuild/protovalidate` by hand in each handler or writes its own pipe.
 - protovalidate (with its CEL and RE2 engines) is loaded with the first request, never at import.
 - A rule that does not compile is a developer error (`leyyo.grpc.invalid-rules`) with a fix, not
   a silent pass.
+
+**grpc-u25**
 
 ## Errors as `google.rpc.Status`, revived by class on the client
 
@@ -176,6 +184,8 @@ try {
   error class of the status (`UNAVAILABLE` gives `ServiceUnavailableError`).
 - Developer errors and unknown errors go out as `INTERNAL` without their details, as in HTTP.
 
+**grpc-u26**
+
 ## Deadlines and cancels that reach the calls below
 
 **Situation.** A caller gives up after 2 seconds. The handler it called has already started three
@@ -204,6 +214,8 @@ async checkout(input: CheckoutRequest): Promise<...> {
 - A caller that stopped waiting stops the work below it, across any depth of services.
 - No call hangs: a deadline is always set.
 - For a stream the deadline covers the whole stream, fixed when the call is made.
+
+**grpc-u27**
 
 ## Streams in the call's context, with back pressure
 
@@ -237,6 +249,8 @@ answer(note: Note): Promise<...> { ... }
 - On the client, a stream's error comes after its messages, and leaving the loop early cancels
   the call; this holds on both providers.
 
+**grpc-u28**
+
 ## Correlation and context fields across services, untrusted by default (2026-11-15)
 
 **Situation.** A tenant id, feature flags or a locale set at the edge must follow a request across
@@ -261,6 +275,8 @@ GrpcJsServerProvider.create().grpc({ port: 50052, isBaggageTrusted: true }).atta
 - A public port cannot inject a tenant or flags; only an internal server opts in.
 - gRPC-Web on the HTTP port follows the HTTP server's answer, as its routes do.
 
+**grpc-u29**
+
 ## gRPC-Web for browsers on the HTTP port
 
 **Situation.** A browser front end wants to call the gRPC services. Browsers cannot speak gRPC,
@@ -282,6 +298,8 @@ import '@leyyo/grpc-web'; // the same controllers, now also on the HTTP port
 - No proxy and no second deployment; calls go through the same gateway and Ingress as HTTP.
 - Server streams go out frame by frame; a client that leaves aborts the handler at once.
 - The gRPC server's message limits hold too, within the HTTP server's `bodyLimitBytes`.
+
+**grpc-u30**
 
 ## Health and reflection, built in
 
@@ -308,6 +326,8 @@ ConnectServerProvider.create().grpc({ port: 50052, reflection: true }).attach();
 
 **Why it is shaped this way.** Reflection is off by default because it shows the whole schema to
 whoever reaches the port.
+
+**grpc-u31**
 
 ## A pool of typed clients, also by contract
 
@@ -337,6 +357,8 @@ const order = await orders.asContract(OrderApi).getOrder({ orderId });
 - The channel opens at the first call and closes at shutdown; options are checked when the client
   is set up (a bad target, a bad TLS option, a second client of the same name).
 
+**grpc-u32**
+
 ## Draining calls and measuring them
 
 **Situation.** A rolling deploy stops a pod while streams and long calls are running, and the team
@@ -356,6 +378,8 @@ metrics package is plugged into the core.
 - Deploys that do not cut calls short, with an upper bound.
 - The metric names of grpc-ecosystem, so existing dashboards fit; a stream is counted once, at
   its end.
+
+**grpc-u33**
 
 ## A contract checked against its `.proto` in the editor (2026-11-18)
 
@@ -381,6 +405,8 @@ removes it.
   language does.
 - A changed `.proto` of another team shows where the DTOs differ, with the fields to add.
 
+**grpc-u34**
+
 ## The gRPC port in Kubernetes and the gateway (planned, todo [9])
 
 **Situation.** A service with a gRPC port must expose it in its Kubernetes yaml and, when calls
@@ -393,6 +419,8 @@ part of the devops work. Not available yet.
 
 - A gRPC service deployed like an HTTP one, without hand-edited manifests.
 
+**grpc-u35**
+
 ## At parity with NestJS
 
 Some features work about as well in Nest's gRPC transport and need no story of their own:
@@ -403,3 +431,5 @@ Some features work about as well in Nest's gRPC transport and need no story of t
   and grpc-js credentials in Nest; Leyyo checks the options at startup.
 - Message size limits (`maxReceiveMessageBytes`, `maxSendMessageBytes`) and the channel options of
   the library (`.grpcJs(...)`, `.connect(...)`).
+
+**grpc-u36**

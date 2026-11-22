@@ -86,8 +86,8 @@ afterEach(async () => {
   provider.$testClear('grpc-client');
 });
 
-describe('[14.1] a contract bound to the service of another .proto', () => {
-  test('[14.1.1] calls a proto-first server with DTO data: enums, lists, maps, oneofs, int64', async () => {
+describe('a contract bound to the service of another .proto', () => {
+  test('[grpc-t82] calls a proto-first server with DTO data: enums, lists, maps, oneofs, int64', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
     grpcServer.mount();
@@ -113,7 +113,7 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
     assert.equal(grpcContract.viewOf(SuiteApi).service, SuiteService);
   });
 
-  test('[14.1.2] has no .proto of its own; its name must be the service', () => {
+  test('[grpc-t83] has no .proto of its own; its name must be the service', () => {
     assert.throws(
       () => grpcContract.files(SuiteApi),
       testMatch.error({ code: 'leyyo.grpc.contract.bound' }),
@@ -128,7 +128,7 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
     );
   });
 
-  test('[14.1.3] a controller serves the service of another .proto with DTOs; its rules still hold', async () => {
+  test('[grpc-t84] a controller serves the service of another .proto with DTOs; its rules still hold', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
     grpcServer.mount({ controllers: [CheckedGrpc] });
@@ -150,7 +150,7 @@ describe('[14.1] a contract bound to the service of another .proto', () => {
     assert.ok(broken instanceof BadRequestError);
   });
 
-  test('[14.1.4] a 64-bit integer above 2^53 keeps its digits as a decimal string, and goes back', () => {
+  test('[grpc-t85] a 64-bit integer above 2^53 keeps its digits as a decimal string, and goes back', () => {
     const view = grpcContract.viewOf(SuiteApi);
     const schema = SuiteService.method.getOrder.output;
     const max = 2n ** 63n - 1n;
