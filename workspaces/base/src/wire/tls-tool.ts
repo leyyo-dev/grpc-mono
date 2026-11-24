@@ -30,57 +30,60 @@ export interface GrpcTlsTool {
 class GrpcTlsToolImpl implements GrpcTlsTool {
   check(tls: GrpcTls, side: 'client' | 'server'): void {
     if ((tls.cert === undefined) !== (tls.key === undefined)) {
-      this._fail(
-        side,
-        'cert and key go together',
-        'A certificate is shown with its private key; one without the other cannot be used.',
-        'Give both from the same secret: { cert: secret.tlsCrt, key: secret.tlsKey }, or neither.',
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-tls',
+        `The TLS options of a gRPC ${side}: cert and key go together`,
+        {
+          side,
+          hint: 'A certificate is shown with its private key; one without the other cannot be used.',
+          fix: 'Give both from the same secret: { cert: secret.tlsCrt, key: secret.tlsKey }, or neither.',
+        },
       );
     }
     if (side === 'server' && tls.cert === undefined) {
-      this._fail(
-        side,
-        'a server needs its certificate and key',
-        'A TLS server shows its certificate to every client; without one it cannot take a TLS call.',
-        'Give them from a secret: .grpc({ tls: { cert: secret.tlsCrt, key: secret.tlsKey } }), or leave tls out when TLS ends before the service (an Ingress, a mesh).',
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-tls',
+        `The TLS options of a gRPC ${side}: a server needs its certificate and key`,
+        {
+          side,
+          hint: 'A TLS server shows its certificate to every client; without one it cannot take a TLS call.',
+          fix: 'Give them from a secret: .grpc({ tls: { cert: secret.tlsCrt, key: secret.tlsKey } }), or leave tls out when TLS ends before the service (an Ingress, a mesh).',
+        },
       );
     }
     if (side === 'server' && tls.serverName !== undefined) {
-      this._fail(
-        side,
-        'serverName is an option of a client',
-        'serverName is the name a client expects in the server certificate; a server has no use for it.',
-        'Remove serverName from the server options; give it to the client that calls this server.',
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-tls',
+        `The TLS options of a gRPC ${side}: serverName is an option of a client`,
+        {
+          side,
+          hint: 'serverName is the name a client expects in the server certificate; a server has no use for it.',
+          fix: 'Remove serverName from the server options; give it to the client that calls this server.',
+        },
       );
     }
     if (side === 'client' && tls.isClientCertRequired !== undefined) {
-      this._fail(
-        side,
-        'isClientCertRequired is an option of a server',
-        'Only a server asks its clients for a certificate; a client shows one with cert and key.',
-        'Remove isClientCertRequired from the client options; give the client cert and key for mutual TLS.',
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-tls',
+        `The TLS options of a gRPC ${side}: isClientCertRequired is an option of a server`,
+        {
+          side,
+          hint: 'Only a server asks its clients for a certificate; a client shows one with cert and key.',
+          fix: 'Remove isClientCertRequired from the client options; give the client cert and key for mutual TLS.',
+        },
       );
     }
     if (tls.isClientCertRequired === true && tls.ca === undefined) {
-      this._fail(
-        side,
-        'mutual TLS needs the ca of the client certificates',
-        'A server that requires client certificates checks them against ca; without it no client could be trusted.',
-        'Give the CA that signs the client certificates: { cert, key, ca: secret.clientCa, isClientCertRequired: true }.',
+      throw new DeveloperError(
+        'leyyo.grpc.invalid-tls',
+        `The TLS options of a gRPC ${side}: mutual TLS needs the ca of the client certificates`,
+        {
+          side,
+          hint: 'A server that requires client certificates checks them against ca; without it no client could be trusted.',
+          fix: 'Give the CA that signs the client certificates: { cert, key, ca: secret.clientCa, isClientCertRequired: true }.',
+        },
       );
     }
-  }
-
-  private _fail(side: string, reason: string, hint: string, fix: string): never {
-    throw new DeveloperError(
-      'leyyo.grpc.invalid-tls',
-      `The TLS options of a gRPC ${side}: ${reason}`,
-      {
-        side,
-        hint,
-        fix,
-      },
-    );
   }
 }
 
