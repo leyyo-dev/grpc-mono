@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "description": "gRPC of the Leyyo platform for Node.js: the grpc-server and grpc-client areas, their providers' base, controllers, clients and errors",
   "keywords": [
     "leyyo",
@@ -9,13 +9,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/grpc-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/grpc-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/grpc-mono/issues"
+    "url": "https://github.com/leyyo-dev/grpc-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/grpc-mono.git",
+    "url": "git+https://github.com/leyyo-dev/grpc-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

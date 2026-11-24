@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc-web",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "description": "gRPC-Web of the Leyyo platform: browsers call the gRPC services of @leyyo/grpc on the port of the HTTP server (@leyyo/server), through Connect-ES",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/grpc-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/grpc-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/grpc-mono/issues"
+    "url": "https://github.com/leyyo-dev/grpc-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/grpc-mono.git",
+    "url": "git+https://github.com/leyyo-dev/grpc-mono.git",
     "directory": "workspaces/web"
   },
   "license": "ISC",

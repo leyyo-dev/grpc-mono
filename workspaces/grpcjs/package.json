@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc-grpcjs",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The grpc-js server and client of the Leyyo platform: @grpc/grpc-js serves the controllers and sends the calls of @leyyo/grpc",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/grpc-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/grpc-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/grpc-mono/issues"
+    "url": "https://github.com/leyyo-dev/grpc-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/grpc-mono.git",
+    "url": "git+https://github.com/leyyo-dev/grpc-mono.git",
     "directory": "workspaces/grpcjs"
   },
   "license": "ISC",
