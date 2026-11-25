@@ -100,6 +100,7 @@ export {
   type GrpcContractView,
   type GrpcProtoFiles,
 } from './contract/grpc-contract.ts';
+export { IntegerInvalidError } from './contract/integer-invalid.error.ts';
 export { TimestampInvalidError } from './contract/timestamp-invalid.error.ts';
 export type { ProtoNumbers, ProtoNumberSet } from './contract/proto-numbers.ts';
 export { grpcValidation, type GrpcValidation, type MessageViolation } from './server/validation.ts';

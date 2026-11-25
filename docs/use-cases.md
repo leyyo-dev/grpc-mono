@@ -106,6 +106,9 @@ export class OrderApi {
 
   @Rpc({ stream: 'server' }) @Input(WatchDto) @Output(OrderDto)
   watchOrders(input: WatchDto): AsyncIterable<OrderDto> { return rpcContract(input); }
+
+  @Rpc({ stream: 'client' }) @Input(OrderLineDto) @Output(ImportResultDto)
+  importLines(lines: AsyncIterable<OrderLineDto>): Promise<ImportResultDto> { return rpcContract(lines); }
 }
 
 @GrpcController(OrderApi)
@@ -120,6 +123,11 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 - A contract served without its numbers fails at the start (`leyyo.grpc.contract.no-numbers`); a
   field type the `.proto` cannot hold (a tuple, a mixed union) fails with the supported list.
 - `@Summary` and `@Description` of leyyo/doc-mono become comments in the `.proto`.
+- Client-streaming and bidi methods take their requests as DTOs too: each one is checked by
+  `@Input` as the handler reads it, and a bad one fails the call with `BadRequestError`, as a unary
+  request would.
+- A value that a field cannot hold fails as an input error, not a crash: a date that is no date is
+  `TimestampInvalidError`, an integer field given `1.5` is `IntegerInvalidError` (both 400).
 
 **Why it is shaped this way.** Field types map to what proto3 can say without surprises: text,
 number, integer, bigint, boolean, date (`google.protobuf.Timestamp`), DTOs, literals (as enums),

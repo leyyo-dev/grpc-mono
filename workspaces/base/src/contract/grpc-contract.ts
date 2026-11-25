@@ -30,6 +30,7 @@ import {
 import type { ProtoNumbers } from './proto-numbers.ts';
 import { protoPrinter } from './proto-printer.ts';
 import { serviceModel } from './service-model.ts';
+import { IntegerInvalidError } from './integer-invalid.error.ts';
 import { TimestampInvalidError } from './timestamp-invalid.error.ts';
 
 /** The files of a code-first contract, written by the test of its package. */
@@ -258,12 +259,18 @@ class ContractView implements GrpcContractView {
    * A value of the plain answer (after `serialize`) as the message holds it; `owner` is the full
    * name of the message of the field.
    * @throws {TimestampInvalidError} for a date field without a valid date.
+   * @throws {IntegerInvalidError} for an integer field without a whole number.
    */
   private _fromValue(field: ProtoFieldModel, value: unknown, owner: string): unknown {
     switch (field.value) {
       case 'integer':
-      case 'bigint':
-        return BigInt(value as string | number);
+      case 'bigint': {
+        const integer = this._bigintOf(value);
+        if (integer === undefined) {
+          throw new IntegerInvalidError({ field: field.local, message: owner });
+        }
+        return integer;
+      }
       case 'date': {
         const ms = new Date(value as string | number).getTime();
         if (!Number.isFinite(ms)) {
@@ -286,6 +293,24 @@ class ContractView implements GrpcContractView {
       return this._init(this._fullName(field.type.name), value);
     }
     return value;
+  }
+
+  /**
+   * An integer of the plain answer as a bigint: a bigint, a whole number or the decimal text of one
+   * (`_integerOf` makes it for values above 2^53). `BigInt` throws native errors for the rest
+   * (`1.5`, `NaN`, `'x'`), so they are refused before it: `undefined` for them.
+   */
+  private _bigintOf(value: unknown): bigint | undefined {
+    if (typeof value === 'bigint') {
+      return value;
+    }
+    if (typeof value === 'number' && Number.isInteger(value)) {
+      return BigInt(value);
+    }
+    if (typeof value === 'string' && /^\s*[-+]?\d+\s*$/.test(value)) {
+      return BigInt(value);
+    }
+    return undefined;
   }
 
   private _descriptor(message: ProtoMessageModel): DescriptorInit {

@@ -1,12 +1,22 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineLiteral, Field, Input, Output, provider, registry, testResets } from '@leyyo/core';
+import {
+  BadRequestError,
+  defineLiteral,
+  Field,
+  Input,
+  Output,
+  provider,
+  registry,
+  testResets,
+} from '@leyyo/core';
 import {
   GrpcApi,
   GrpcClient,
   type GrpcClientProvider,
   grpcContract,
+  IntegerInvalidError,
   TimestampInvalidError,
   GrpcController,
   grpcServer,
@@ -31,6 +41,11 @@ class LineDto {
 
 class OrderIdDto {
   @Field('leyyo.core.Integer') orderId!: number;
+}
+
+class TotalDto {
+  @Field('leyyo.core.Integer') count!: number;
+  @Field('leyyo.core.Integer') quantity!: number;
 }
 
 class OrderDto {
@@ -73,6 +88,7 @@ const numbers: ProtoNumbers = {
       reserved: [],
     },
     OrderIdDto: { numbers: { orderId: 1 }, reserved: [] },
+    TotalDto: { numbers: { count: 1, quantity: 2 }, reserved: [] },
   },
   enums: {
     OrderDtoPriority: {
@@ -100,6 +116,20 @@ class OrderApi {
   @Output(LineDto)
   watchLines(input: OrderIdDto): AsyncIterable<LineDto> {
     return rpcContract(input);
+  }
+
+  @Rpc({ stream: 'client' })
+  @Input(LineDto)
+  @Output(TotalDto)
+  sumLines(inputs: AsyncIterable<LineDto>): Promise<TotalDto> {
+    return rpcContract(inputs);
+  }
+
+  @Rpc({ stream: 'bidi' })
+  @Input(LineDto)
+  @Output(LineDto)
+  echoLines(inputs: AsyncIterable<LineDto>): AsyncIterable<LineDto> {
+    return rpcContract(inputs);
   }
 }
 
@@ -129,6 +159,40 @@ class OrderGrpc extends OrderApi {
       await Promise.resolve();
       yield Object.assign(new LineDto(), { sku: `l-${String(input.orderId)}`, quantity: i });
     }
+  }
+
+  override async sumLines(inputs: AsyncIterable<LineDto>): Promise<TotalDto> {
+    const total = Object.assign(new TotalDto(), { count: 0, quantity: 0 });
+    for await (const line of inputs) {
+      assert.ok(line instanceof LineDto);
+      total.count += 1;
+      total.quantity += line.quantity;
+    }
+    return total;
+  }
+
+  override async *echoLines(inputs: AsyncIterable<LineDto>): AsyncIterable<LineDto> {
+    for await (const line of inputs) {
+      assert.ok(line instanceof LineDto);
+      yield Object.assign(new LineDto(), {
+        sku: line.sku.toUpperCase(),
+        quantity: line.quantity * 2,
+      });
+    }
+  }
+}
+
+/** A valid line, then one without a sku. */
+async function* brokenLines(): AsyncIterable<LineDto> {
+  yield* linesOf(1);
+  yield Object.assign(new LineDto(), { sku: '', quantity: 1 });
+}
+
+/** The lines a client sends, as DTOs. */
+async function* linesOf(...quantities: number[]): AsyncIterable<LineDto> {
+  for (const [index, quantity] of quantities.entries()) {
+    await Promise.resolve();
+    yield Object.assign(new LineDto(), { sku: `s-${String(index)}`, quantity });
   }
 }
 
@@ -335,6 +399,56 @@ for (const [tech, server, client] of pairs) {
       }
       testMatch.same(quantities, [1, 2]);
     });
+
+    test(`[grpc-t138] a client-streaming and a bidi method take each request as a DTO`, async () => {
+      server();
+      client();
+      grpcServer.mount({ controllers: [OrderGrpc] });
+      const address = await grpcServer.listen();
+      const orders = GrpcClient.create('orders-streams')
+        .contract(OrderApi)
+        .target(`127.0.0.1:${String(address?.port)}`)
+        .options({ timeoutMs: 5_000 })
+        .attach()
+        .asContract(OrderApi);
+      testMatch.like(await orders.sumLines(linesOf(2, 3, 4)), { count: 3, quantity: 9 });
+      testMatch.like(await orders.sumLines(linesOf()), { count: 0, quantity: 0 });
+      const echoed: LineDto[] = [];
+      for await (const line of orders.echoLines(linesOf(1, 5))) {
+        echoed.push(line);
+      }
+      testMatch.same(echoed, [
+        { sku: 'S-0', quantity: 2 },
+        { sku: 'S-1', quantity: 10 },
+      ]);
+    });
+
+    test(`[grpc-t139] a request of a stream that breaks its DTO fails the call with BadRequestError`, async () => {
+      server();
+      client();
+      grpcServer.mount({ controllers: [OrderGrpc] });
+      const address = await grpcServer.listen();
+      const orders = GrpcClient.create('orders-broken')
+        .contract(OrderApi)
+        .target(`127.0.0.1:${String(address?.port)}`)
+        .options({ timeoutMs: 5_000 })
+        .attach()
+        .asContract(OrderApi);
+      // An empty sku breaks LineDto (PlainText refuses an empty value).
+      const sumError = await testTool.rejectionOf(orders.sumLines(brokenLines()));
+      assert.ok(sumError instanceof BadRequestError);
+      const echoed: number[] = [];
+      const echoError = await testTool.rejectionOf(
+        (async () => {
+          for await (const line of orders.echoLines(brokenLines())) {
+            echoed.push(line.quantity);
+          }
+        })(),
+      );
+      assert.ok(echoError instanceof BadRequestError);
+      // The request before the broken one was answered.
+      testMatch.same(echoed, [2]);
+    });
   });
 }
 
@@ -368,6 +482,43 @@ describe('dates of a contract', () => {
       field: 'createdAt',
       message: 'shop.v1.OrderDto',
     });
+  });
+});
+
+describe('integers of a contract', () => {
+  test('[grpc-t142] an integer field without a whole number is an input error, never a native one', async () => {
+    const view = grpcContract.viewOf(OrderApi);
+    const schema = view.service.method['getOrder']?.output;
+    assert.notEqual(schema, undefined);
+    if (schema === undefined) {
+      return;
+    }
+    const of = (plain: Record<string, unknown>): Record<string, unknown> =>
+      view.fromPlain(schema, plain);
+    assert.equal(of({ id: 7 })['id'], 7n);
+    assert.equal(of({ bigTotal: '9007199254740993' })['bigTotal'], 9007199254740993n);
+    for (const [field, value] of [
+      ['id', 1.5],
+      ['id', Number.NaN],
+      ['bigTotal', 'x'],
+      ['bigTotal', '1.5'],
+    ] as const) {
+      const error = testTool.errorOf(() => of({ [field]: value }));
+      assert.ok(error instanceof IntegerInvalidError, `${field} = ${String(value)}`);
+      testMatch.like(error.params, { field, message: 'shop.v1.OrderDto' });
+    }
+    ConnectClientProvider.create().attach();
+    const orders = GrpcClient.create('orders-integers')
+      .contract(OrderApi)
+      .target('127.0.0.1:1')
+      .options({ timeoutMs: 1_000 })
+      .attach()
+      .asContract(OrderApi);
+    const sent = await testTool.rejectionOf(
+      orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 1.5 })),
+    );
+    assert.ok(sent instanceof IntegerInvalidError);
+    testMatch.like(sent.params, { field: 'orderId', message: 'shop.v1.OrderIdDto' });
   });
 });
 

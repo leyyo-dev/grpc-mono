@@ -564,7 +564,14 @@ class GrpcServerImpl implements GrpcServer {
         callEndpointTool.declare(endpoint);
         this._served.set(path, {
           method,
-          plan: compileHandler(cls, member, compile),
+          // A client or bidi stream reaches the handler as an async iterable; each request is
+          // checked by @Input as it is read. A bidi method with `each` is called per request.
+          plan: compileHandler(cls, member, {
+            ...compile,
+            streamInput:
+              method.methodKind === 'client_streaming' ||
+              (method.methodKind === 'bidi_streaming' && spec.each !== true),
+          }),
           target,
           observed: callEndpointTool.observer(endpoint),
           view,

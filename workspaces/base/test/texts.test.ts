@@ -5,6 +5,7 @@ import {
   GrpcClientCanceledError,
   GrpcClientNetworkError,
   GrpcClientTimeoutError,
+  IntegerInvalidError,
   MessageInvalidError,
   TimestampInvalidError,
 } from '@leyyo/grpc';
@@ -20,6 +21,7 @@ describe('en texts', () => {
       GrpcClientCanceledError,
       GrpcClientNetworkError,
       GrpcClientTimeoutError,
+      IntegerInvalidError,
       MessageInvalidError,
       TimestampInvalidError,
     ];

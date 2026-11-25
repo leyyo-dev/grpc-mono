@@ -60,7 +60,9 @@ handlers, so a later `mount` starts anew. `listen()` of `grpcServer` starts the 
 second call while it starts, or after it listens, gets the same address (the port is never bound
 twice), a failed start is tried again by the next call, and `close()` waits for a start still
 under way, so the server it opens is closed too. A code-first `date` that is no valid date is
-`TimestampInvalidError` (400, `INVALID_ARGUMENT`).
+`TimestampInvalidError` (400, `INVALID_ARGUMENT`); an integer field (`int64`) without a whole
+number (`1.5`, `NaN`, a text that is no integer) is `IntegerInvalidError` (400,
+`INVALID_ARGUMENT`), raised on the client before the call is sent.
 Providers run the shared tests of `@leyyo/grpc/testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
@@ -111,11 +113,21 @@ export class OrderApi {
 
   @Rpc({ stream: 'server' }) @Input(OrderIdDto) @Output(LineDto)
   watchLines(input: OrderIdDto): AsyncIterable<LineDto> { return rpcContract(input); }
+
+  @Rpc({ stream: 'client' }) @Input(LineDto) @Output(TotalDto)
+  sumLines(inputs: AsyncIterable<LineDto>): Promise<TotalDto> { return rpcContract(inputs); }
 }
 
 @GrpcController(OrderApi)
 export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 ```
+
+- Streams: `@Input` and `@Output` are the type of one message. A client-streaming or bidi handler
+  takes its requests as an `AsyncIterable` of DTOs, each one checked and converted by `@Input`
+  when the handler reads it (the `streamInput` option of `compileHandler` of leyyo/core); a
+  request that breaks its DTO fails the call with the `BadRequestError` of a unary request (a bidi
+  method answers the requests before it first). A bidi method with `each` is called once per
+  request, like a unary one.
 
 - Types: `text` → `string`, `number` → `double`, `integer` and `bigint` → `int64`, `boolean` →
   `bool`, `date` → `google.protobuf.Timestamp`, a DTO → a message, a literal or an enum → an enum

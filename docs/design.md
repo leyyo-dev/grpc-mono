@@ -123,8 +123,11 @@ export class OrderGrpc {
   objects); the server makes the output message of it again with the method's schema
   (`messageTool.restore`).
 - Streams (phase 2): a client-streaming or bidi handler takes the requests as an
-  `AsyncIterable`; a server-streaming or bidi handler returns the messages as an `AsyncIterable`
-  (an `async function*`). `plan.invoke` of @leyyo/core (4.1.63) gives such a handler's items as
+  `AsyncIterable` (compiled with `streamInput` of @leyyo/core, so a code-first `@Input` checks and
+  converts each request when the handler reads it; a bad one fails the call with the error of a
+  unary request; a bidi method served `each` is compiled without it, called once per request); a
+  server-streaming or bidi handler returns the messages as an `AsyncIterable` (an
+  `async function*`). `plan.invoke` of @leyyo/core (4.1.63) gives such a handler's items as
   `result.stream`, each one through the output pipeline (`@Output` is the type of one item), so
   the server makes each a message again (`messageTool.restore`), as for a unary answer. A
   streaming method whose handler returns no stream, or a unary one whose handler returns one,
