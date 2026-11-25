@@ -179,7 +179,14 @@ class SuiteGrpc {
   }
 
   @GrpcMethod('sum')
-  async sum(lines: AsyncIterable<Line>): Promise<MessageInitShape<typeof LineSchema>> {
+  async sum(
+    lines: AsyncIterable<Line>,
+    ctx: HandlerContext,
+  ): Promise<MessageInitShape<typeof LineSchema>> {
+    // Fails before it reads a request, while the client still sends them.
+    if (ctx.get(GRPC_CALL).metadata['suite-lock'] !== undefined) {
+      throw new OrderLockedError({ orderId: 34, user: 'ada', lines: [] });
+    }
     const skus: string[] = [];
     let quantity = 0;
     for await (const line of lines) {
@@ -480,6 +487,30 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
         }
       })().catch((e: unknown) => e);
       assert.equal(failed, thrown);
+    });
+
+    test(`[grpc-t140] a client stream the server fails while its requests still come fails with the server's error`, async () => {
+      let isReturned = false;
+      async function* stalled(): AsyncIterable<MessageInitShape<typeof LineSchema>> {
+        try {
+          for (const [index, sku] of ['a', 'b', 'c'].entries()) {
+            await new Promise((resolve) => setTimeout(resolve, index === 0 ? 0 : 300));
+            yield { sku, quantity: 1 };
+          }
+        } finally {
+          isReturned = true;
+        }
+      }
+      const call = client.callClientStream('sum', stalled(), { metadata: { 'suite-lock': '1' } });
+      await assert.rejects(call, (e: unknown) => {
+        assert.ok(e instanceof OrderLockedError);
+        testMatch.like(e.params, { orderId: 34 });
+        return true;
+      });
+      // The source is given back once the call ended (its finally runs).
+      await vi.waitFor(() => {
+        assert.ok(isReturned);
+      });
     });
 
     test(`[grpc-t56] a server stream whose handler fails while the client leaves ends quietly; the server goes on`, async () => {

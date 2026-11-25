@@ -62,19 +62,39 @@ interface SourceFailure {
 
 /**
  * The messages of `messages`; what they throw is kept in `source` first, so the caller fails with
- * it as it is, whatever Connect makes of the broken stream.
+ * it as it is, whatever Connect makes of the broken stream. Only the source's own errors count:
+ * the error Connect throws in while a request waits (the server failed the call first) ends the
+ * source (its `return()`) and goes back to Connect, which fails the call with the server's status.
  * @yields {Message} each request, as it comes.
  */
 async function* kept(
   messages: AsyncIterable<Message>,
   source: SourceFailure,
 ): AsyncIterable<Message> {
+  const iterator = messages[Symbol.asyncIterator]();
+  let isOpen = true;
   try {
-    yield* messages;
-  } catch (e) {
-    source.isFailed = true;
-    source.error = e;
-    throw e;
+    for (;;) {
+      let next: IteratorResult<Message>;
+      try {
+        next = await iterator.next();
+      } catch (e) {
+        isOpen = false;
+        source.isFailed = true;
+        source.error = e;
+        throw e;
+      }
+      if (next.done === true) {
+        isOpen = false;
+        return;
+      }
+      yield next.value;
+    }
+  } finally {
+    if (isOpen) {
+      // Never awaited and never failing the call: the server's status is what the caller gets.
+      void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    }
   }
 }
 

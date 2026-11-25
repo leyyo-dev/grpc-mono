@@ -164,7 +164,7 @@ filter, and nothing turns the error back into a class.
 **What Leyyo offers.** The gRPC status is derived from the error's HTTP status (404 `NOT_FOUND`,
 409 `ALREADY_EXISTS`, 503 `UNAVAILABLE`, ...); the error itself travels in
 `grpc-status-details-bin` as a `google.rpc.Status` with a `google.rpc.ErrorInfo` (`reason` is the
-error's name, `domain` is `leyyo`, `metadata` its params). `GrpcClient` revives the class.
+error's public name, the FQN of a class that has one, `domain` is `leyyo`, `metadata` its params). `GrpcClient` revives the class.
 
 ```ts
 try {
@@ -178,7 +178,7 @@ try {
 
 - Errors are told apart by class, as everywhere in Leyyo; no code is chosen per case.
 - Other languages read the name the standard way (`ErrorInfo.reason`); a `MultipleError` adds one
-  `ErrorInfo` per item.
+  `ErrorInfo` per item, with the item's message in `$message`.
 - When the class is unknown here, the client still gives a meaningful class:
   `GrpcClientTimeoutError`, `GrpcClientCanceledError`, `GrpcClientNetworkError` or the HTTP
   error class of the status (`UNAVAILABLE` gives `ServiceUnavailableError`).

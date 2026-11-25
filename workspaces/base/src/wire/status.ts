@@ -30,6 +30,12 @@ export const ERROR_DOMAIN = 'leyyo';
 export const JSON_KEYS = '$json';
 
 /**
+ * The metadata key of the message of an item of a `MultipleError`: the status message is the
+ * error's own, so each item carries its message here; the item's params leave it out.
+ */
+const ITEM_MESSAGE = '$message';
+
+/**
  * Keys every JavaScript object has; a remote `ErrorInfo.metadata` key with such a name would
  * change the prototype of the params (`__proto__`) or shadow it, so it is left out.
  */
@@ -152,9 +158,9 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
       code: this.codeOf(status),
       message: error.message,
       details: [
-        ...errors.map((e) => ({
+        ...errors.map((e, index) => ({
           type: ErrorInfoSchema.typeName,
-          value: toBinary(ErrorInfoSchema, this._infoOf(e)),
+          value: toBinary(ErrorInfoSchema, this._infoOf(e, index > 0)),
         })),
         ...(isLocalized
           ? [
@@ -208,7 +214,11 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
       ...(items.length === 0
         ? {}
         : {
-            items: items.map((i) => ({ name: i.reason, message: '', params: this._paramsOf(i) })),
+            items: items.map((i) => ({
+              name: i.reason,
+              message: i.metadata[ITEM_MESSAGE] ?? '',
+              params: this._paramsOf(i),
+            })),
           }),
     };
   }
@@ -249,8 +259,11 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     };
   }
 
-  /** Strings as they are, every other value as JSON, listed in `$json`. */
-  private _infoOf(error: PublicError): ErrorInfo {
+  /**
+   * Strings as they are, every other value as JSON, listed in `$json`; an item of a
+   * `MultipleError` adds its message as `$message`.
+   */
+  private _infoOf(error: PublicError, isItem: boolean): ErrorInfo {
     const metadata: Record<string, string> = {};
     const asJson: string[] = [];
     for (const [key, value] of Object.entries(error.params)) {
@@ -267,6 +280,9 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     if (asJson.length > 0) {
       metadata[JSON_KEYS] = asJson.join(',');
     }
+    if (isItem) {
+      metadata[ITEM_MESSAGE] = error.message;
+    }
     return create(ErrorInfoSchema, { reason: error.name, domain: ERROR_DOMAIN, metadata });
   }
 
@@ -274,7 +290,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     const asJson = new Set((info.metadata[JSON_KEYS] ?? '').split(',').filter((k) => k !== ''));
     const params: ErrorParams = {};
     for (const [key, value] of Object.entries(info.metadata)) {
-      if (key !== JSON_KEYS && !OBJECT_KEYS.has(key)) {
+      if (key !== JSON_KEYS && key !== ITEM_MESSAGE && !OBJECT_KEYS.has(key)) {
         params[key] = asJson.has(key) ? (JSON.parse(value) as unknown) : value;
       }
     }

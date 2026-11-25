@@ -29,6 +29,30 @@ describe('the failure of an error', () => {
   });
 });
 
+describe('the items of a MultipleError', () => {
+  test('[grpc-t141] each item comes back with its name, its message and its params', () => {
+    const multiple = {
+      name: 'MultipleError',
+      message: 'Two orders failed',
+      params: {},
+      items: [
+        { name: 'OrderLockedError', message: 'Order 13 is locked', params: { orderId: 13 } },
+        { name: 'leyyo.test.OrderGoneError', message: 'Order 14 is gone', params: { id: '14' } },
+      ],
+    };
+    const failure = grpcStatus.failureOf(multiple, 409);
+    testMatch.same(grpcStatus.errorOf(failure), {
+      name: 'MultipleError',
+      message: 'Two orders failed',
+      params: {},
+      items: [
+        { name: 'OrderLockedError', message: 'Order 13 is locked', params: { orderId: 13 } },
+        { name: 'leyyo.test.OrderGoneError', message: 'Order 14 is gone', params: { id: '14' } },
+      ],
+    });
+  });
+});
+
 describe('broken details', () => {
   test('[grpc-t79] details that are not a google.rpc.Status give a failure without them; nothing throws', () => {
     const junk = new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x0f, 0x0a, 0x99]);

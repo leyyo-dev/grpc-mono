@@ -43,7 +43,7 @@ TypeScript code.
   `fromBinary` of each message), so no `@grpc/proto-loader` and no `grpc-tools`.
 - `@bufbuild/protobuf`, the runtime of the generated code, is a peer dependency of `@leyyo/grpc`
   and of every provider: the application installs it once, for its generated code and for them.
-- The `.proto` files of a service are in its monorepo, next to its types (see "Open questions").
+- The `.proto` files of a service are in its monorepo, next to its types (see "Decided").
 - This repository's own `.proto` files are in `workspaces/base/proto`: the wire shapes of
   `google.rpc.Status` and `google.rpc.ErrorInfo` and the service of the shared tests;
   `npm run x:proto` in `workspaces/base` generates `src/gen` from them. Generated code is not
@@ -85,7 +85,11 @@ context is read either way. A transport on another port decides for its own call
 (`GrpcInbound.isBaggageTrusted`): gRPC-Web on the HTTP server takes the HTTP server's answer
 (its `isBaggageTrusted`, else the core's rule for the `http` kind), as its routes do.
 
-Plaintext only: inside the cluster a mesh adds TLS (TLS options are in `docs/todo.md` of leyyo/common-mono).
+Inside the cluster calls are plaintext (a mesh adds TLS). A call that leaves it gives the client
+`tls` (`true`, or own CAs, a client certificate for mutual TLS, the server's name), and a server
+that takes calls from outside gives `.grpc({ tls: { cert, key } })`, with `ca` and
+`isClientCertRequired: true` for mutual TLS; wrong combinations are the developer error
+`leyyo.grpc.invalid-tls` ("TLS" in the README of `@leyyo/grpc`).
 
 Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none.
 
@@ -195,7 +199,8 @@ that stopped waiting stops the calls below it too. The server keeps the deadline
 in the call's context for the client.
 
 A client-streaming or bidi call whose requests (`inputs`) throw is cancelled and fails with that
-error as it is, on every provider.
+error as it is, on every provider. A call the server fails while its requests still come fails with
+the server's error, revived like a unary one; the requests are given back (their `return()`).
 
 ## Errors
 
@@ -208,11 +213,19 @@ wire field, like the HTTP status; it is derived from the error, never chosen per
   501 `UNIMPLEMENTED`, 503 `UNAVAILABLE`, 504 `DEADLINE_EXCEEDED`, any other 4xx
   `FAILED_PRECONDITION`, the rest `INTERNAL`.
 - The error itself travels in `grpc-status-details-bin` as a `google.rpc.Status` whose details
-  are `google.rpc.ErrorInfo`: `reason` is the error's name, `domain` is `leyyo`, `metadata` its
-  params: strings as they are, every other value as JSON, the keys of those listed in `$json`
-  (`"orderId,lines"`). A `MultipleError` adds one `ErrorInfo` per item. Other languages read the name the standard way; Leyyo clients revive the class from it.
+  are `google.rpc.ErrorInfo`: `reason` is the name `toPublicJSON` gives the error (the FQN of a
+  class that has one, `leyyo.grpc.GrpcClientTimeoutError`, else the class name), `domain` is
+  `leyyo`, `metadata` its params: strings as they are, every other value as JSON, the keys of
+  those listed in `$json` (`"orderId,lines"`). A `MultipleError` adds one `ErrorInfo` per item,
+  whose message is in `$message` (the status message is the `MultipleError`'s own); only the
+  first level of items travels. Other languages read the name the standard way; Leyyo clients
+  revive the class from it.
 - The status message is the error's message; developer errors and unknown errors go out as
   `INTERNAL` without their details, as in HTTP.
+- `GrpcClientCanceledError` has no status: 499 is no standard HTTP status, so `@leyyo/core` has
+  no class for it and an error never sets `$status` itself (leyyo rules `err.1.9`, `err.4.10`),
+  as `HttpClientCanceledError` of leyyo/http-mono. One that escapes a handler is a 500
+  (`INTERNAL`). The 499 row of the table maps an error that carries a 499 it received.
 
 ## Lifecycle
 
@@ -236,8 +249,3 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
   leyyo rules `mon.2.2.6`-`9`).
 - The input of proto-first services is checked against its protovalidate rules
   (`MessageInvalidError`, `INVALID_ARGUMENT`).
-
-## Open questions
-
-- `BUILTIN_PROVIDER_AREAS` of `@leyyo/core` lists the areas Leyyo defines; `grpc-server` and
-  `grpc-client` are in the rules (`prv.5.3`) but not in that list yet (leyyo/common-mono).
