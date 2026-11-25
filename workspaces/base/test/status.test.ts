@@ -32,7 +32,7 @@ describe('the failure of an error', () => {
 describe('the items of a MultipleError', () => {
   test('[grpc-t141] each item comes back with its name, its message and its params', () => {
     const multiple = {
-      name: 'MultipleError',
+      name: 'leyyo.core.MultipleError',
       message: 'Two orders failed',
       params: {},
       items: [
@@ -42,7 +42,7 @@ describe('the items of a MultipleError', () => {
     };
     const failure = grpcStatus.failureOf(multiple, 409);
     testMatch.same(grpcStatus.errorOf(failure), {
-      name: 'MultipleError',
+      name: 'leyyo.core.MultipleError',
       message: 'Two orders failed',
       params: {},
       items: [
