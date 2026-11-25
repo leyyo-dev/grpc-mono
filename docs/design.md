@@ -187,12 +187,16 @@ it trusts its callers: the transport's own setting wins (`isBaggageTrusted`); wi
 The client sends the correlation id of the current context and the deadline (the call's
 `timeoutMs`, else the client's, else the provider's), opens its channel at its first call and
 closes it at shutdown. A failed call throws the error the service answered, revived by its name,
-when its class is known here and fits the status (an instance of the HTTP error class of the
-status), with `durationMs` and `durationKind` added; otherwise (a failure without a Leyyo error,
+when its class is known here and fits the status (its own HTTP status maps to the gRPC status,
+or it is an instance of the HTTP error class of the status), with `durationMs` and `durationKind` added; otherwise (a failure without a Leyyo error,
 or one whose class is unknown here or does not fit) it is `GrpcClientTimeoutError`
 (`DEADLINE_EXCEEDED`), `GrpcClientCanceledError` (`CANCELLED`), `GrpcClientNetworkError`
 (`UNAVAILABLE` without a Leyyo error: the server was not reached) or the HTTP error class of the
 status (`UNAVAILABLE` → `ServiceUnavailableError`, `UNIMPLEMENTED` → `NotImplementedError`, ...).
+Several HTTP statuses share one gRPC status (400 and 422 are both `INVALID_ARGUMENT`, 413 and 429
+both `RESOURCE_EXHAUSTED`), so the class of the status alone is not enough: a `ValidationError`
+(422) would come back as a `BadRequestError`; the error's own status decides, as `reviveError`
+does for an HTTP answer.
 Details that cannot be read (`grpc-status-details-bin` that is no `google.rpc.Status`) are left
 out; the status still says what failed.
 

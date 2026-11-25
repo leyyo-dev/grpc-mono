@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
-  BadRequestError,
+  ValidationError,
   defineLiteral,
   Field,
   Input,
@@ -138,6 +138,9 @@ const CREATED = new Date('2026-11-11T10:00:00.250Z');
 @GrpcController(OrderApi)
 class OrderGrpc extends OrderApi {
   override getOrder(input: OrderIdDto): Promise<OrderDto> {
+    if (input.orderId === 0) {
+      return Promise.reject(ValidationError.of([], { field: 'orderId' }));
+    }
     return Promise.resolve(
       Object.assign(new OrderDto(), {
         id: input.orderId,
@@ -423,7 +426,7 @@ for (const [tech, server, client] of pairs) {
       ]);
     });
 
-    test(`[grpc-t139] a request of a stream that breaks its DTO fails the call with BadRequestError`, async () => {
+    test(`[grpc-t139] a request of a stream that breaks its DTO fails the call with ValidationError`, async () => {
       server();
       client();
       grpcServer.mount({ controllers: [OrderGrpc] });
@@ -436,7 +439,7 @@ for (const [tech, server, client] of pairs) {
         .asContract(OrderApi);
       // An empty sku breaks LineDto (PlainText refuses an empty value).
       const sumError = await testTool.rejectionOf(orders.sumLines(brokenLines()));
-      assert.ok(sumError instanceof BadRequestError);
+      assert.ok(sumError instanceof ValidationError);
       const echoed: number[] = [];
       const echoError = await testTool.rejectionOf(
         (async () => {
@@ -445,9 +448,29 @@ for (const [tech, server, client] of pairs) {
           }
         })(),
       );
-      assert.ok(echoError instanceof BadRequestError);
+      assert.ok(echoError instanceof ValidationError);
       // The request before the broken one was answered.
       testMatch.same(echoed, [2]);
+    });
+
+    test(`[grpc-t143] a ValidationError of a unary handler reaches the client as itself, 422 and all`, async () => {
+      server();
+      client();
+      grpcServer.mount({ controllers: [OrderGrpc] });
+      const address = await grpcServer.listen();
+      const orders = GrpcClient.create('orders-invalid')
+        .contract(OrderApi)
+        .target(`127.0.0.1:${String(address?.port)}`)
+        .options({ timeoutMs: 5_000 })
+        .attach()
+        .asContract(OrderApi);
+      // 422 and 400 share INVALID_ARGUMENT; the class comes from the name, not from the status.
+      const failed = await testTool.rejectionOf(
+        orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 0 })),
+      );
+      assert.ok(failed instanceof ValidationError);
+      assert.equal(failed.params['$status'], 422);
+      assert.equal(failed.params['field'], 'orderId');
     });
   });
 }

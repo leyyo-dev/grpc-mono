@@ -557,17 +557,26 @@ export class GrpcClient<S extends DescService = DescService> {
 
   /**
    * The error of a failed call: the error the service answered when its class is known here and
-   * fits the gRPC status (a `ServiceUnavailableError` of `UNAVAILABLE`), with the duration; else
-   * the client's error of the status (a cancel, the deadline, an unreachable server) or the HTTP
-   * error class of the status. An error the server named is never taken for an unreachable
-   * server: the server answered.
+   * fits the gRPC status, with the duration; else the client's error of the status (a cancel, the
+   * deadline, an unreachable server) or the HTTP error class of the status. An error the server
+   * named is never taken for an unreachable server: the server answered.
+   *
+   * An error fits when its own status maps to the gRPC status of the call (a
+   * `ServiceUnavailableError` of `UNAVAILABLE`, a `ValidationError` 422 of `INVALID_ARGUMENT`),
+   * or when it is of the HTTP error class of that status. Several HTTP statuses share one gRPC
+   * status (400 and 422 are both `INVALID_ARGUMENT`), so the class of the status alone would turn
+   * a known class into another one.
    */
   private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
     const known = grpcStatus.errorOf(failure);
     const StatusClass = httpErrorRegistry.find(grpcStatus.statusOf(failure.code));
-    if (known !== undefined && StatusClass !== undefined) {
+    if (known !== undefined) {
       const revived = reviveError(known);
-      if (revived instanceof StatusClass) {
+      const status = revived.params['$status'];
+      const isFit =
+        (StatusClass !== undefined && revived instanceof StatusClass) ||
+        (typeof status === 'number' && grpcStatus.codeOf(status) === failure.code);
+      if (isFit) {
         revived.params = { ...revived.params, ...duration };
         return revived;
       }
