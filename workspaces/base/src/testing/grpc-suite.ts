@@ -1,5 +1,6 @@
 import {
   asl,
+  callHandler,
   CALL_REQUEST,
   callLanguage,
   ConflictError,
@@ -131,6 +132,8 @@ class SuiteGrpc {
         // What middleware reads as the caller's request: the metadata and the address.
         'suite-request-user': ctx.get(CALL_REQUEST).headers['user'] ?? '',
         'suite-request-ip': ctx.get(CALL_REQUEST).ip ?? '',
+        // What names the call (`callHandler.source` of @leyyo/core).
+        'suite-source': callHandler.source ?? '',
       },
       hasDeadline: call.deadline !== undefined,
       callService: grpcCall.service ?? '',
@@ -399,8 +402,8 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
     test(`[grpc-t50] the call fields of the context say the service, the method and the type`, async () => {
       const reply = await client.call('trace', {});
       testMatch.same(
-        [reply.callService, reply.callMethod, reply.callType],
-        ['leyyo.grpc.suite.SuiteService', 'Trace', 'unary'],
+        [reply.callService, reply.callMethod, reply.callType, reply.metadata['suite-source']],
+        ['leyyo.grpc.suite.SuiteService', 'Trace', 'unary', 'leyyo.grpc.suite.SuiteService/Trace'],
       );
     });
 

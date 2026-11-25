@@ -1,6 +1,7 @@
 import {
   type AnyClass,
   asl,
+  callHandler,
   BaseError,
   builtin,
   CALL_REQUEST,
@@ -732,6 +733,7 @@ class GrpcServerImpl implements GrpcServer {
           method: method.name,
           type: TYPES[method.methodKind],
         });
+        callHandler.set('source', `${method.parent.typeName}/${method.name}`);
         const outcome = await this._run(served, method, inbound, call, path, handled);
         if (!('stream' in outcome)) {
           const code = outcome.ok ? 0 : outcome.failure.code;
