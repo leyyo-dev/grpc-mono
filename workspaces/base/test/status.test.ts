@@ -1,5 +1,6 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { HIDDEN_ERROR_NAME } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { grpcStatus } from '@leyyo/grpc';
@@ -24,7 +25,7 @@ describe('the failure of an error', () => {
 
   test('[grpc-t78] none without a locale, and never for a hidden server error', () => {
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(locked, 409)), undefined);
-    const hidden = { name: 'InternalError', message: 'Internal error', params: {} };
+    const hidden = { name: HIDDEN_ERROR_NAME, message: 'Internal error', params: {} };
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(hidden, 500, 'tr')), undefined);
   });
 });
