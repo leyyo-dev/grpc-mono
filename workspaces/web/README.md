@@ -66,7 +66,9 @@ import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at boot
   else `SERVER_IS_BAGGAGE_TRUSTED`; without either, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
   decides for the `http` kind (none by default). The gRPC server's `isBaggageTrusted` and the
   `grpc` kind do not count here. The trace context is read either way.
-- The caller's address (`ip` of the HTTP request) is the call's peer, so `CALL_REQUEST.ip` has
-  it as on the gRPC port.
+- The caller's address is `peer` of the HTTP request (the socket's address, needs `@leyyo/server`
+  2.0.41), never its `ip`, which a framework's trust-proxy setting takes from the client's
+  `X-Forwarded-For`: it is the call's peer, so `CALL_REQUEST.peer` (and `ip`) have it as on the
+  gRPC port.
 - The handler's signal aborts on the deadline the browser gave (`grpc-timeout`), when a server
   stream's browser goes away, and once the answer is written.

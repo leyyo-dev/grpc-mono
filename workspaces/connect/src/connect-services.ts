@@ -33,7 +33,8 @@ function textOf(headers: Headers): Record<string, string> {
 export interface ConnectServices {
   /**
    * The key of the caller's address in the context values of a request (`contextValues` of a
-   * universal request); the handler gets it as `peer` of the call, so `CALL_REQUEST.ip` has it.
+   * universal request): the connection's address, never one from a header. The handler gets it as
+   * `peer` of the call, so `CALL_REQUEST.ip` and `CALL_REQUEST.peer` have it.
    */
   readonly peerKey: ContextKey<string | undefined>;
   /**

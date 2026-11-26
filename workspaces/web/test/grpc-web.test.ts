@@ -127,6 +127,7 @@ describe('gRPC-Web on the HTTP server', () => {
         body,
         files: {},
         ip: '10.0.0.7',
+        peer: '10.0.0.7',
       });
     const trace = SuiteService.method.trace;
     const reply = await call('Trace', frame(0, toBinary(trace.input, create(trace.input, {}))));
@@ -199,6 +200,38 @@ const watch = SuiteService.method.watch;
 const trace = SuiteService.method.trace;
 
 describe('gRPC-Web streams and guards', () => {
+  test("[grpc-t155] the peer is the HTTP request's peer, never its ip or a client's X-Forwarded-For", async () => {
+    const routes: HttpProviderRoute[] = [];
+    const addRoute = httpServer.addRoute.bind(httpServer);
+    vi.spyOn(httpServer, 'addRoute').mockImplementation((route) => {
+      routes.push(route);
+      addRoute(route);
+    });
+    await start();
+    const route = routes.find((r) => r.path.includes('grpc-web'));
+    assert.notEqual(route, undefined);
+    const trace = SuiteService.method.trace;
+    const reply = await route?.handle({
+      method: 'POST',
+      path: `/orders-api/grpc-web/${SuiteService.typeName}/Trace`,
+      params: { service: SuiteService.typeName, method: 'Trace' },
+      query: {},
+      headers: {
+        'content-type': 'application/grpc-web+proto',
+        'x-forwarded-for': '203.0.113.7',
+      },
+      body: frame(0, toBinary(trace.input, create(trace.input, {}))),
+      files: {},
+      // A framework that trusts proxies takes `ip` from the client's X-Forwarded-For.
+      ip: '203.0.113.7',
+      peer: '10.0.0.7',
+    });
+    const [message] = framesOf(reply?.body as Uint8Array);
+    const traced = fromBinary(trace.output, message?.bytes ?? new Uint8Array());
+    assert.equal(traced.metadata['suite-request-peer'], '10.0.0.7');
+    assert.equal(traced.metadata['suite-request-ip'], '10.0.0.7');
+  });
+
   test('[grpc-t131] a server stream sends its frames before it ends and stops when the client leaves', async () => {
     const handled = vi.spyOn(grpcMetrics, 'handled');
     const call = await startRoute();

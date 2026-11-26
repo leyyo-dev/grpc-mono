@@ -14,7 +14,7 @@ import {
   type GrpcServerSetupOptions,
   type GrpcServiceRoute,
 } from '@leyyo/grpc';
-import type { ConnectRouter } from '@connectrpc/connect';
+import { createContextValues, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter, type ConnectNodeAdapterOptions } from '@connectrpc/connect-node';
 import { connectServices } from './connect-services.ts';
 
@@ -135,6 +135,13 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
         ...this._options,
         readMaxBytes: this.maxReceiveMessageBytes,
         writeMaxBytes: this.maxSendMessageBytes,
+        // The socket's address is the call's peer (`CALL_REQUEST.peer`), beside the values the
+        // given `contextValues` sets; no header can change it.
+        contextValues: (request) => {
+          const values = this._options.contextValues?.(request) ?? createContextValues();
+          const peer = request.socket.remoteAddress;
+          return peer === undefined ? values : values.set(connectServices.peerKey, peer);
+        },
         routes: (router) => {
           for (const route of this._routes) {
             route(router);

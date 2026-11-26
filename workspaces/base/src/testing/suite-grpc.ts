@@ -100,6 +100,7 @@ export class SuiteGrpc {
         // What middleware reads as the caller's request: the metadata and the address.
         'suite-request-user': ctx.get(CALL_REQUEST).headers['user'] ?? '',
         'suite-request-ip': ctx.get(CALL_REQUEST).ip ?? '',
+        'suite-request-peer': ctx.get(CALL_REQUEST).peer ?? '',
         // What names the call (`callHandler.source` of @leyyo/core).
         'suite-source': callHandler.source ?? '',
       },

@@ -63,6 +63,10 @@ export interface GrpcCall {
   readonly path: string;
   /** Text metadata, keys in lower case. */
   readonly metadata: Readonly<Record<string, string>>;
+  /**
+   * The address of the connection, as the library gives it (`127.0.0.1:5000`, `ipv4:...`, an
+   * address alone); never one from a header. `CALL_REQUEST.peer` has it without the port.
+   */
   readonly peer?: string;
   readonly deadline?: Date;
   /** Aborted when the client cancels or the deadline passes. */
@@ -80,8 +84,9 @@ export const GRPC_CALL = token<GrpcCall>('leyyo.grpc.Call');
  * and the caller middleware read them as on HTTP (`authorization: Bearer ...`).
  */
 function requestOf(call: GrpcCall): CallRequest {
+  // The peer is the connection's address, which no metadata can change: `ip` and `peer` alike.
   const ip = ipOf(call.peer);
-  return { headers: call.metadata, query: {}, ...(ip === undefined ? {} : { ip }) };
+  return { headers: call.metadata, query: {}, ...(ip === undefined ? {} : { ip, peer: ip }) };
 }
 
 /**

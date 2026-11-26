@@ -261,11 +261,22 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
     test(`[grpc-t51] middleware reads the metadata and the address as CALL_REQUEST`, async () => {
       const reply = await client.call('trace', {}, { metadata: { user: 'ada' } });
       assert.equal(reply.metadata['suite-request-user'], 'ada');
-      // A plain address without its port; Connect gives none (todo [12]).
+      // A plain address without its port.
       assert.match(
         reply.metadata['suite-request-ip'] ?? '',
         /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)?$/,
       );
+    });
+
+    test(`[grpc-t154] the peer is the connection's address; a client's X-Forwarded-For never changes it`, async () => {
+      const reply = await client.call(
+        'trace',
+        {},
+        { metadata: { 'x-forwarded-for': '203.0.113.7', 'x-real-ip': '203.0.113.7' } },
+      );
+      const peer = reply.metadata['suite-request-peer'] ?? '';
+      assert.match(peer, /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/);
+      assert.equal(reply.metadata['suite-request-ip'], peer);
     });
 
     test(`[grpc-t52] an error answers in the language the middleware set for the call`, async () => {

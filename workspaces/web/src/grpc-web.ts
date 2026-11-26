@@ -123,7 +123,9 @@ class GrpcWebImpl implements GrpcWeb {
         })(),
         signal: done.signal,
         contextValues: createContextValues()
-          .set(connectServices.peerKey, request.ip)
+          // The socket's address, never `ip`: a framework's trust-proxy setting takes that one from
+          // the client's `X-Forwarded-For`.
+          .set(connectServices.peerKey, request.peer)
           // A browser's call comes through the public HTTP server: its baggage only as trusted
           // as the server's own routes take it (the HTTP server's setting, else the core's rule
           // for the `http` kind), never by the gRPC server's setting or the `grpc` kind.
