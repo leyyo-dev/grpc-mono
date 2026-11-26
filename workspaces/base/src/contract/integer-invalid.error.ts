@@ -7,6 +7,6 @@ import { FQN } from '../namespace.ts';
  * the value.
  */
 @ErrorDef(FQN, {
-  message: 'The field {{field}} of {{message}} is not a valid integer',
+  message: 'The field {{field}} of {{messageType}} is not a valid integer',
 })
 export class IntegerInvalidError extends BadRequestError {}

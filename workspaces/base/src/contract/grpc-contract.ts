@@ -267,14 +267,14 @@ class ContractView implements GrpcContractView {
       case 'bigint': {
         const integer = this._bigintOf(value);
         if (integer === undefined) {
-          throw new IntegerInvalidError({ field: field.local, message: owner });
+          throw new IntegerInvalidError({ field: field.local, messageType: owner });
         }
         return integer;
       }
       case 'date': {
         const ms = new Date(value as string | number).getTime();
         if (!Number.isFinite(ms)) {
-          throw new TimestampInvalidError({ field: field.local, message: owner });
+          throw new TimestampInvalidError({ field: field.local, messageType: owner });
         }
         // Floored seconds keep the nanos at 0 to 999,999,999, before 1970 too, as Timestamp wants.
         const seconds = Math.floor(ms / 1000);

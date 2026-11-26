@@ -6,7 +6,7 @@ import { FQN } from '../namespace.ts';
  * call is answered `INVALID_ARGUMENT`. Its params name the fields and the rules, never the values.
  */
 @ErrorDef(FQN, {
-  message: 'The request breaks the rules of {{message}}',
+  message: 'The request breaks the rules of {{messageType}}',
   group: 'validation',
 })
 export class MessageInvalidError extends BadRequestError {}

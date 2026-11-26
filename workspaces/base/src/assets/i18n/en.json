@@ -3,8 +3,8 @@
     "GrpcClientCanceledError": "{{path}} at {{target}} was canceled",
     "GrpcClientNetworkError": "{{path}} could not reach {{target}}",
     "GrpcClientTimeoutError": "{{path}} at {{target}} did not answer within {{timeoutMs}} ms",
-    "IntegerInvalidError": "The field {{field}} of {{message}} is not a valid integer",
-    "MessageInvalidError": "The request breaks the rules of {{message}}",
-    "TimestampInvalidError": "The field {{field}} of {{message}} is not a valid date"
+    "IntegerInvalidError": "The field {{field}} of {{messageType}} is not a valid integer",
+    "MessageInvalidError": "The request breaks the rules of {{messageType}}",
+    "TimestampInvalidError": "The field {{field}} of {{messageType}} is not a valid date"
   }
 }

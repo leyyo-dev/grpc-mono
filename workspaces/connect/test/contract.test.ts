@@ -503,7 +503,7 @@ describe('dates of a contract', () => {
     const error = testTool.errorOf(() => at('not a date'));
     testMatch.like((error as TimestampInvalidError).params, {
       field: 'createdAt',
-      message: 'shop.v1.OrderDto',
+      messageType: 'shop.v1.OrderDto',
     });
   });
 });
@@ -528,7 +528,7 @@ describe('integers of a contract', () => {
     ] as const) {
       const error = testTool.errorOf(() => of({ [field]: value }));
       assert.ok(error instanceof IntegerInvalidError, `${field} = ${String(value)}`);
-      testMatch.like(error.params, { field, message: 'shop.v1.OrderDto' });
+      testMatch.like(error.params, { field, messageType: 'shop.v1.OrderDto' });
     }
     ConnectClientProvider.create().attach();
     const orders = GrpcClient.create('orders-integers')
@@ -541,7 +541,7 @@ describe('integers of a contract', () => {
       orders.getOrder(Object.assign(new OrderIdDto(), { orderId: 1.5 })),
     );
     assert.ok(sent instanceof IntegerInvalidError);
-    testMatch.like(sent.params, { field: 'orderId', message: 'shop.v1.OrderIdDto' });
+    testMatch.like(sent.params, { field: 'orderId', messageType: 'shop.v1.OrderIdDto' });
   });
 });
 

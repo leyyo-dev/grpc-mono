@@ -37,7 +37,7 @@ class GrpcValidationImpl implements GrpcValidation {
           field: pathToString(v.field),
           rule: v.ruleId,
         }));
-        throw new MessageInvalidError({ message: schema.typeName, violations });
+        throw new MessageInvalidError({ messageType: schema.typeName, violations });
       }
       case 'error':
         throw setupError(
