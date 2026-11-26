@@ -14,6 +14,7 @@ import {
   correlation,
   defineEndpoint,
   defineHost,
+  type DeveloperError,
   type HandlerPlan,
   Injectable,
   logger,
@@ -41,6 +42,7 @@ import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.t
 import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
 import { grpcValidation } from './validation.ts';
+import { unsecuredMethods } from './unsecured-methods.ts';
 import {
   GrpcServerProvider,
   type GrpcAddress,
@@ -210,6 +212,11 @@ interface Served {
   readonly view: GrpcContractView | undefined;
   /** The handler is called once per request of a bidi method, each in its own context. */
   readonly isEach: boolean;
+  /**
+   * The developer error the method is closed with (no security, `unsecuredMethods`); every call
+   * answers it.
+   */
+  readonly closed: DeveloperError | undefined;
 }
 
 /**
@@ -563,16 +570,18 @@ class GrpcServerImpl implements GrpcServer {
           target: `${service.typeName}/${method.name}`,
         } as const;
         callEndpointTool.declare(endpoint);
+        // A client or bidi stream reaches the handler as an async iterable; each request is
+        // checked by @Input as it is read. A bidi method with `each` is called per request.
+        const plan = compileHandler(cls, member, {
+          ...compile,
+          streamInput:
+            method.methodKind === 'client_streaming' ||
+            (method.methodKind === 'bidi_streaming' && spec.each !== true),
+        });
         this._served.set(path, {
           method,
-          // A client or bidi stream reaches the handler as an async iterable; each request is
-          // checked by @Input as it is read. A bidi method with `each` is called per request.
-          plan: compileHandler(cls, member, {
-            ...compile,
-            streamInput:
-              method.methodKind === 'client_streaming' ||
-              (method.methodKind === 'bidi_streaming' && spec.each !== true),
-          }),
+          plan,
+          closed: unsecuredMethods.check({ cls, member, path, plan }),
           target,
           observed: callEndpointTool.observer(endpoint),
           view,
@@ -763,6 +772,11 @@ class GrpcServerImpl implements GrpcServer {
       );
     }
     served.observed();
+    if (served.closed !== undefined) {
+      // The client sees INTERNAL; the log names the problem, as the warning at start did.
+      log.error('a closed grpc method was called', served.closed, { path });
+      return { ok: false, failure: failureOf(served.closed, false) };
+    }
     const view = served.view;
     if (served.isEach) {
       const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;

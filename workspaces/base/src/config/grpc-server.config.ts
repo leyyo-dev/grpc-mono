@@ -11,4 +11,11 @@ export class GrpcServerConfig {
    * decides (none by default).
    */
   @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
+  /**
+   * `GRPC_SERVER_SHOULD_CLOSE_UNSECURED_HANDLERS`: whether a method with neither security nor
+   * `@Public` is closed in production and staging (`DEPLOY_ENV`, else `NODE_ENV`; it answers
+   * `INTERNAL` with a developer error), on by default; `false` keeps it open there too, with the
+   * warning only (`leyyo.grpc.method.unsecured`), as in every other environment.
+   */
+  @Field('boolean') shouldCloseUnsecuredHandlers = true;
 }

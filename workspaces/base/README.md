@@ -66,6 +66,20 @@ number (`1.5`, `NaN`, a text that is no integer) is `IntegerInvalidError` (400,
 Providers run the shared tests of `@leyyo/grpc/testing/suite` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+## Methods without security
+
+Every gRPC method says who may call it: a security middleware (a decorator of `@leyyo/security`
+such as `@Authenticate()` on the handler or its controller, or one the app uses for the `grpc`
+context) or `@Public()` for a method open to everyone. `grpcServer.mount` warns of every handler
+that says neither (`leyyo.grpc.method.unsecured`, also written to `.TODO.md` on a developer
+machine). In production and staging (`DEPLOY_ENV`, else `NODE_ENV`; an unstated environment is
+production) such a method is closed: every call answers `INTERNAL` with a developer error
+(`leyyo.grpc.unsecured-method`, hidden from the client) and the log names it.
+`GRPC_SERVER_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by default) keeps it open there too, with
+the warning only; `@Suppress('leyyo.grpc.method.unsecured', reason)` on the handler silences the
+warning and keeps it open. Leyyo's own controllers (an FQN starting with `leyyo.`) are not
+checked.
+
 ## Breaking: default port 50052
 
 The server listens on 50052 when `.grpc({ port })` is left out (2026-11-16; before 50051, which the
