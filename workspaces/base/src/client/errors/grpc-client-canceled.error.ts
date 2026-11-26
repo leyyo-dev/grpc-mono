@@ -1,8 +1,8 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** The caller canceled the call through its signal; not a failure. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{path}} at {{target}} was canceled',
-  fqn: 'leyyo.grpc.GrpcClientCanceledError',
 })
 export class GrpcClientCanceledError extends BaseError {}

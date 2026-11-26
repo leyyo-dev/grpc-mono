@@ -1,8 +1,8 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** The call passed its deadline before an answer came. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{path}} at {{target}} did not answer within {{timeoutMs}} ms',
-  fqn: 'leyyo.grpc.GrpcClientTimeoutError',
 })
 export class GrpcClientTimeoutError extends GatewayTimeoutError {}

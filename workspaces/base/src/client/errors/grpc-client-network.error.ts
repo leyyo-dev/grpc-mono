@@ -1,8 +1,8 @@
 import { BadGatewayError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** The server could not be reached, or the connection broke before an answer. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{path}} could not reach {{target}}',
-  fqn: 'leyyo.grpc.GrpcClientNetworkError',
 })
 export class GrpcClientNetworkError extends BadGatewayError {}
