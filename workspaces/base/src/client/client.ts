@@ -571,7 +571,8 @@ export class GrpcClient<S extends DescService = DescService> {
     const known = grpcStatus.errorOf(failure);
     const StatusClass = httpErrorRegistry.find(grpcStatus.statusOf(failure.code));
     if (known !== undefined) {
-      const revived = reviveError(known);
+      // The `$` params of an error never travel: a class unknown here takes the call's status.
+      const revived = reviveError(known, grpcStatus.statusOf(failure.code));
       const status = revived.params['$status'];
       const isFit =
         (StatusClass !== undefined && revived instanceof StatusClass) ||
