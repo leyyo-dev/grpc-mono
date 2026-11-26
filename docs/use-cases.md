@@ -94,7 +94,8 @@ the TypeScript types are generated from it with a community tool (ts-proto). The
 start from classes.
 
 **What Leyyo offers.** A contract class with `@GrpcApi` and `@Rpc` methods typed with `@Input`
-and `@Output` DTOs. `grpcContract.files(cls, numbers)` gives the `.proto` and a numbers module,
+and `@Output` DTOs, or by their parameter and return type alone (interfaces too, through
+`leyyo gen`). `grpcContract.files(cls, numbers)` gives the `.proto` and a numbers module,
 which the package's test writes and compares (`npm run test:fix` writes them); the controller
 extends the contract.
 
@@ -126,6 +127,12 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 - Client-streaming and bidi methods take their requests as DTOs too: each one is checked by
   `@Input` as the handler reads it, and a bad one fails the call with `BadRequestError`, as a unary
   request would.
+- The messages may be plain interfaces, the ones the front end already uses: a method without
+  `@Input` / `@Output` takes its types from its signature as `leyyo gen` records it
+  (`docs/type-reflection.md` of leyyo/common-mono), as HTTP routes do, and the controller
+  extending the contract finds the contract's record. A parameter of no known type fails at the
+  start (`leyyo.grpc.contract.untyped-input`) instead of turning into `google.protobuf.Empty` and
+  dropping what callers send.
 - A value that a field cannot hold fails as an input error, not a crash: a date that is no date is
   `TimestampInvalidError`, an integer field given `1.5` is `IntegerInvalidError` (both 400).
 
@@ -136,6 +143,10 @@ lists and maps. A contract can also stand for a service generated from another `
 `.proto` is written; `leyyo generate grpc-api --from-proto` writes such a contract.
 
 **grpc-u24**
+
+**grpc-e152** grpc-t149, grpc-t151 — the messages of a method may be interfaces: without `@Input` / `@Output` they come from the signature `leyyo gen` records
+
+**grpc-e153** grpc-t150 — a parameter of no known type fails at the start, never becomes `google.protobuf.Empty`
 
 ## Requests checked against protovalidate rules
 

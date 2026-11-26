@@ -136,6 +136,38 @@ export class OrderApi {
 export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 ```
 
+- Messages: a DTO class or a plain interface. Without `@Input` / `@Output` a method takes its
+  messages from its parameter and its return type as `leyyo gen` records them in `types.json`
+  (`typeRecords.signatureOf` of leyyo/core; the controller extending the contract finds the
+  contract's record), read at the first use, as HTTP routes do; `@Input` / `@Output` win over the
+  record. A method without a parameter, or with a `void` one, takes `google.protobuf.Empty`, and a
+  `void` return gives it. A method with a parameter whose type neither `@Input` nor a record gives
+  fails with the developer error `leyyo.grpc.contract.untyped-input` (run `leyyo gen`) instead of
+  becoming `Empty`.
+
+  ```ts
+  export interface ParcelId {
+    parcelId: number;
+  }
+  export interface Parcel {
+    id: number;
+    label: string;
+  }
+
+  @GrpcApi('depot.v1.ParcelService', { numbers: parcelServiceNumbers })
+  export class ParcelApi {
+    @Rpc() getParcel(input: ParcelId): Promise<Parcel> {
+      return rpcContract(input);
+    }
+    @Rpc({ stream: 'server' }) watchParcels(input: ParcelId): AsyncIterable<Parcel> {
+      return rpcContract(input);
+    }
+  }
+  ```
+
+  A client-streaming or bidi method keeps `@Input` for now: `leyyo gen` records its parameter as
+  the stream (`AsyncIterable<T>`), not one request.
+
 - Streams: `@Input` and `@Output` are the type of one message. A client-streaming or bidi handler
   takes its requests as an `AsyncIterable` of DTOs, each one checked and converted by `@Input`
   when the handler reads it (the `streamInput` option of `compileHandler` of leyyo/core); a

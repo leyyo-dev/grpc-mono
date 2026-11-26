@@ -10,7 +10,7 @@ import {
   substituteType,
   type TypeNode,
 } from '@leyyo/core';
-import { grpcApiOf, rpcsOf, type RpcStream } from './grpc-api.ts';
+import { type GrpcRpc, grpcApiOf, rpcsOf, type RpcStream } from './grpc-api.ts';
 import { ProtoNumbering, type ProtoNumbers } from './proto-numbers.ts';
 
 /** A scalar of the `.proto`. */
@@ -182,7 +182,7 @@ class ProtoFileBuilder {
     const methods = rpcsOf(cls).map((rpc) => ({
       name: rpc.name,
       ...withComment(docText(cls, rpc.member, SUMMARY, DESCRIPTION)),
-      input: this._io(rpc.input, `${cls.name}.${rpc.member}`),
+      input: this._io(this._inputOf(cls, rpc), `${cls.name}.${rpc.member}`),
       output: this._io(rpc.output, `${cls.name}.${rpc.member}`),
       stream: rpc.stream,
     }));
@@ -190,7 +190,7 @@ class ProtoFileBuilder {
       throw setupError('leyyo.grpc.contract.no-methods', `${cls.name} has no @Rpc methods`, {
         target: cls.name,
         hint: 'A gRPC service is its methods; a contract without @Rpc methods has nothing to serve or to write into the .proto.',
-        fix: `Mark the methods of ${cls.name} with @Rpc(), each with @Input and @Output DTOs.`,
+        fix: `Mark the methods of ${cls.name} with @Rpc(), each typed by its parameter and return type (leyyo gen) or by @Input and @Output.`,
       });
     }
     return {
@@ -202,6 +202,28 @@ class ProtoFileBuilder {
       enums: [...this._enums.values()],
       numbers: this._numbering.taken,
     };
+  }
+
+  /**
+   * The input of a method. A method with a parameter and no known type (no `@Input` and no record
+   * of `leyyo gen`) is refused: it would become `Empty` in the .proto and drop what callers send.
+   */
+  private _inputOf(cls: AnyClass, rpc: GrpcRpc): TypeNode | undefined {
+    const input = rpc.input;
+    const method = (cls.prototype as Record<string, unknown>)[rpc.member];
+    if (input === undefined && typeof method === 'function' && method.length > 0) {
+      throw setupError(
+        'leyyo.grpc.contract.untyped-input',
+        `${cls.name}.${rpc.member} of ${this._contract} takes an input of no known type`,
+        {
+          contract: this._contract,
+          method: `${cls.name}.${rpc.member}`,
+          hint: 'The message of a method comes from @Input, else from the type of its parameter as leyyo gen records it in types.json; neither is there.',
+          fix: `Run leyyo gen in the package of ${cls.name} and ship src/assets/leyyo/types.json, or give the method @Input(...).`,
+        },
+      );
+    }
+    return input;
   }
 
   /** The message of an input or output: its DTO, or `Empty` without one. */
@@ -450,7 +472,7 @@ export interface ProtoBuilder {
    * The model of the `.proto` of a contract (a class with `@GrpcApi`), its numbers taken from
    * `numbers` (the generated file), else from the contract's `@GrpcApi` options.
    * @throws {DeveloperError} `leyyo.grpc.contract.not-a-contract`, `.no-methods`,
-   * `.unsupported-type`, `.duplicate-message`.
+   * `.unsupported-type`, `.duplicate-message`, `.untyped-input`.
    */
   build(cls: AnyClass, numbers?: ProtoNumbers): ProtoFileModel;
 }

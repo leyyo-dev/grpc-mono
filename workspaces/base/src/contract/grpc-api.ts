@@ -1,12 +1,14 @@
 import {
   type AnyClass,
   builtin,
+  type HandlerSignature,
   defineEndpoint,
   Input,
   Output,
   registry,
   setupError,
   toNode,
+  typeRecords,
   type TypeInput,
   type TypeNode,
 } from '@leyyo/core';
@@ -64,11 +66,18 @@ export interface GrpcRpc {
   readonly name: string;
   readonly stream: RpcStream;
   /**
-   * The input type (`@Input`), its message; `google.protobuf.Empty` without one.
+   * The input type, its message: of `@Input`, else of the first parameter of the method as
+   * `leyyo gen` recorded it in `types.json` (`typeRecords.signatureOf`; the item `T` of a request
+   * stream `AsyncIterable<T>`), read at the first access, so an interface can be a message.
+   * `google.protobuf.Empty` for a recorded `void` and without one (a method with no parameter).
    * @see Protocol Buffers (proto3)
    */
   readonly input: TypeNode | undefined;
-  /** The output type (`@Output`), its message; `google.protobuf.Empty` without one. */
+  /**
+   * The output type, its message: of `@Output`, else the return type of the method as `leyyo gen`
+   * recorded it (`Promise<T>` and a stream of `T` as `T`), read at the first access.
+   * `google.protobuf.Empty` without one and for a recorded `void`.
+   */
   readonly output: TypeNode | undefined;
 }
 
@@ -113,14 +122,16 @@ const rpcDef = builtin('leyyo.grpc.Rpc', () =>
 );
 
 /**
- * A gRPC contract written in TypeScript (code first): its methods are `@Rpc` with `@Input` and
- * `@Output` DTOs, and the `.proto` is generated from it (`grpcProtoExport`). A controller serves it
- * with `@GrpcController(OrderApi)` and extends it.
+ * A gRPC contract written in TypeScript (code first): its methods are `@Rpc`, their messages DTO
+ * classes or interfaces, taken from the parameter and the return type as `leyyo gen` records them
+ * or from `@Input` / `@Output`. The `.proto` and its numbers are generated from it
+ * (`grpcContract.files(OrderApi, numbers)`). A controller serves it with
+ * `@GrpcController(OrderApi)` and extends it.
  * ```ts
  * @GrpcApi('orders.v1.OrderService', { numbers: orderServiceNumbers })
  * export class OrderApi {
- *   @Rpc() @Input(OrderIdDto) @Output(OrderDto)
- *   getOrder(input: OrderIdDto): Promise<OrderDto> { return contract(input); }
+ *   @Rpc()
+ *   getOrder(input: OrderIdDto): Promise<OrderDto> { return rpcContract(input); }
  * }
  * ```
  */
@@ -142,29 +153,79 @@ export function isRpcEntry(entry: { readonly def: { isA(def: unknown): boolean }
   return entry.def.isA(rpcDef);
 }
 
-/** The methods of a gRPC contract (or of a controller extending it), in written order. */
+/**
+ * The methods of a gRPC contract (or of a controller extending it), in written order. The types of
+ * a method without `@Input` / `@Output` come from its recorded signature, the contract's for a
+ * controller extending it, read at the first access of `input` / `output`.
+ */
 export function rpcsOf(cls: AnyClass): readonly GrpcRpc[] {
   const entries = registry.decoratorsOf(cls);
-  const typeOf = (member: string, io: typeof Input | typeof Output): TypeNode | undefined => {
+  const typeOf = (member: string, io: typeof Input | typeof Output): TypeInput | undefined => {
     const [entry] = registry.decoratorsOf(cls, { def: registry.get(io), member });
-    const type = (entry?.options as { readonly type: TypeInput } | undefined)?.type;
-    return type === undefined ? undefined : toNode(type);
+    return (entry?.options as { readonly type: TypeInput } | undefined)?.type;
   };
   return entries.flatMap((e) => {
     if (e.member === undefined || !e.def.isA(rpcDef)) {
       return [];
     }
+    const member = e.member;
     const options = e.options as RpcOptions;
+    const stream = options.stream ?? 'none';
+    let signature: HandlerSignature | null | undefined = null;
+    const recorded = (part: 'input' | 'output'): TypeNode | undefined => {
+      if (signature === null) {
+        signature = typeRecords.signatureOf(cls, member);
+      }
+      const expression = signature?.[part];
+      if (expression === undefined) {
+        return undefined;
+      }
+      // A recorded `void` is no value, as the core reads it: `undefined`, the message `Empty`.
+      const node = toNode(NO_VALUE.has(expression) ? 'undefined' : expression);
+      return part === 'input' && (stream === 'client' || stream === 'bidi') ? itemOf(node) : node;
+    };
+    const nodeOf = (part: 'input' | 'output', io: typeof Input | typeof Output) => {
+      let cache: TypeNode | undefined | null = null;
+      return (): TypeNode | undefined => {
+        if (cache === null) {
+          const type = typeOf(member, io);
+          cache = type === undefined ? recorded(part) : toNode(type);
+        }
+        return cache;
+      };
+    };
+    const input = nodeOf('input', Input);
+    const output = nodeOf('output', Output);
     return [
       {
-        member: e.member,
-        name: e.member.charAt(0).toUpperCase() + e.member.slice(1),
-        stream: options.stream ?? 'none',
-        input: typeOf(e.member, Input),
-        output: typeOf(e.member, Output),
+        member,
+        name: member.charAt(0).toUpperCase() + member.slice(1),
+        stream,
+        get input() {
+          return input();
+        },
+        get output() {
+          return output();
+        },
       },
     ];
   });
+}
+
+/** A recorded type that is no value: the method takes or gives none (`Empty`). */
+const NO_VALUE: ReadonlySet<string> = new Set(['void', 'undefined']);
+
+/** The wrappers of a request stream whose first type argument is one request. */
+const STREAMS: ReadonlySet<string> = new Set([
+  'AsyncIterable',
+  'AsyncIterableIterator',
+  'AsyncGenerator',
+]);
+
+/** The item `T` of a recorded request stream (`AsyncIterable<T>`); any other type as it is. */
+function itemOf(node: TypeNode): TypeNode {
+  const [first] = node.kind === 'ref' && STREAMS.has(node.name) ? node.args : [];
+  return first ?? node;
 }
 
 /**
