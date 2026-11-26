@@ -10,7 +10,8 @@ import {
   type GrpcOutcome,
   type GrpcServiceRoute,
 } from '@leyyo/grpc';
-import { grpcSuite, SuiteService } from '@leyyo/grpc/testing';
+import { SuiteService } from '@leyyo/grpc/testing';
+import { grpcSuite } from '@leyyo/grpc/testing/suite';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
 grpcSuite(2, {

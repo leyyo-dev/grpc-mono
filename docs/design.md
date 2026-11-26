@@ -242,7 +242,7 @@ HTTP/2 sessions), then forces the rest closed.
 
 ## Tests
 
-`grpcSuite` of `@leyyo/grpc/testing` runs on a real port: the server provider serves the suite's
+`grpcSuite` of `@leyyo/grpc/testing/suite` runs on a real port: the server provider serves the suite's
 controller, the client provider calls it through `GrpcClient`, so one run tests both areas. The
 test file attaches both providers and the suite's client. Each library runs it with itself, and
 `workspaces/connect` runs it across the libraries too (a grpc-js server with the Connect client,
