@@ -125,12 +125,14 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
   field type the `.proto` cannot hold (a tuple, a mixed union) fails with the supported list.
 - `@Summary` and `@Description` of leyyo/doc-mono become comments in the `.proto`.
 - Client-streaming and bidi methods take their requests as DTOs too: each one is checked by
-  `@Input` as the handler reads it, and a bad one fails the call with `BadRequestError`, as a unary
+  `@Input` as the handler reads it, and a bad one fails the call with `ValidationError`, as a unary
   request would.
 - The messages may be plain interfaces, the ones the front end already uses: a method without
   `@Input` / `@Output` takes its types from its signature as `leyyo gen` records it
   (`docs/type-reflection.md` of leyyo/common-mono), as HTTP routes do, and the controller
-  extending the contract finds the contract's record. A parameter of no known type fails at the
+  extending the contract finds the contract's record. The requests of a client-streaming or bidi
+  method may be interfaces too: `leyyo gen` records the item `T` of its `AsyncIterable<T>`
+  parameter, and each request is checked as it is read. A parameter of no known type fails at the
   start (`leyyo.grpc.contract.untyped-input`) instead of turning into `google.protobuf.Empty` and
   dropping what callers send.
 - A value that a field cannot hold fails as an input error, not a crash: a date that is no date is
@@ -144,7 +146,7 @@ lists and maps. A contract can also stand for a service generated from another `
 
 **grpc-u24**
 
-**grpc-e152** grpc-t149, grpc-t151 — the messages of a method may be interfaces: without `@Input` / `@Output` they come from the signature `leyyo gen` records
+**grpc-e152** grpc-t149, grpc-t151, grpc-t156, grpc-t157 — the messages of a method may be interfaces, the requests of a client-streaming or bidi stream too: without `@Input` / `@Output` they come from the signature `leyyo gen` records
 
 **grpc-e153** grpc-t150 — a parameter of no known type fails at the start, never becomes `google.protobuf.Empty`
 

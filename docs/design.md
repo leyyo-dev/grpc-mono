@@ -123,8 +123,9 @@ export class OrderGrpc {
   objects); the server makes the output message of it again with the method's schema
   (`messageTool.restore`).
 - Streams (phase 2): a client-streaming or bidi handler takes the requests as an
-  `AsyncIterable` (compiled with `streamInput` of @leyyo/core, so a code-first `@Input` checks and
-  converts each request when the handler reads it; a bad one fails the call with the error of a
+  `AsyncIterable` (compiled with `streamInput` of @leyyo/core, so a code-first `@Input`, or the
+  recorded item of an `AsyncIterable<T>` parameter, checks and converts each request when the
+  handler reads it; a bad one fails the call with the error of a
   unary request; a bidi method served `each` is compiled without it, called once per request); a
   server-streaming or bidi handler returns the messages as an `AsyncIterable` (an
   `async function*`). `plan.invoke` of @leyyo/core (4.1.63) gives such a handler's items as
@@ -256,3 +257,8 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
   leyyo rules `mon.2.2.6`-`9`).
 - The input of proto-first services is checked against its protovalidate rules
   (`MessageInvalidError`, `INVALID_ARGUMENT`).
+- A client-streaming or bidi method types its requests by the item of its stream: `leyyo gen`
+  records `T` of an `AsyncIterable<T>`, `AsyncIterableIterator<T>` or `AsyncGenerator<T>`
+  parameter as the method's input, and `compileHandler` of @leyyo/core reads a record of the whole
+  stream (written by an older `leyyo gen`) as its item, so an interface types one request as a DTO
+  does and no `@Input` is needed. An array parameter is not unwrapped: it is a value, not a stream.
