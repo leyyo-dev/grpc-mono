@@ -1,6 +1,6 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { asl, provider, testResets, type ContextId } from '@leyyo/core';
 import {
   GrpcClient,
@@ -8,6 +8,7 @@ import {
   GrpcController,
   GrpcMethod,
   grpcServer,
+  GrpcServerHost,
   type GrpcServerProvider,
 } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
@@ -96,6 +97,22 @@ describe('each only on bidi', () => {
     assert.throws(
       () => grpcServer.mount({ controllers: [WrongGrpc] }),
       testMatch.error({ code: 'leyyo.grpc.each-not-bidi' }),
+    );
+  });
+});
+
+describe('controllers of the application', () => {
+  test('[grpc-t158] the lifecycle mounts only the controllers of its application, from its container', async () => {
+    ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
+    // WrongGrpc is defined in the process but not in the application: it would fail the mount.
+    const lifecycle = testTool.lifecycle([GrpcServerHost, EachGrpc]);
+    onTestFinished(async () => {
+      await lifecycle.stop();
+    });
+    await lifecycle.start();
+    testMatch.same(
+      grpcServer.paths.filter((p) => p.startsWith(`/${SuiteService.typeName}/`)),
+      [`/${SuiteService.typeName}/Echo`],
     );
   });
 });

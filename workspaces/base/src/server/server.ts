@@ -11,6 +11,8 @@ import {
   callEndpointTool,
   compileHandler,
   type CompileOptions,
+  container as globalContainer,
+  containerOf,
   correlation,
   defineEndpoint,
   defineHost,
@@ -454,8 +456,10 @@ export interface GrpcServer {
   /** Where the server listens, once it does. */
   readonly address: GrpcAddress | undefined;
   /**
-   * Compiles the handlers of every controller (or of `controllers`) and hands their services to
-   * the attached `grpc-server` provider. The lifecycle does it when the application gets ready.
+   * Compiles the handlers of the controllers (`controllers`, or else every `@GrpcController` class
+   * of `container`, the global one by default) and hands their services to the attached
+   * `grpc-server` provider. The lifecycle does it when the application gets ready, with the
+   * container of the application, so an application with its own `classes` mounts only its own.
    * @throws {DeveloperError} `leyyo.grpc.no-server`, `leyyo.grpc.unknown-method`,
    * `leyyo.grpc.duplicate-method`, and the errors of `compileHandler`.
    */
@@ -503,7 +507,8 @@ class GrpcServerImpl implements GrpcServer {
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): GrpcServerProvider | undefined {
-    const controllers = options.controllers ?? registry.classesBy(controllerDef);
+    const controllers =
+      options.controllers ?? (options.container ?? globalContainer).classesBy(controllerDef);
     const server = provider.find(GrpcServerProvider);
     if (server === undefined) {
       if (controllers.length > 0) {
@@ -895,10 +900,13 @@ testResets.register('leyyo.grpc.server', async () => {
  */
 @Injectable()
 export class GrpcServerHost {
-  /** Mounts the controllers and starts listening. */
+  /**
+   * Mounts the controllers of the application this host runs in (those of its container, not every
+   * controller of the process) and starts listening.
+   */
   @OnReady()
   async start(): Promise<void> {
-    grpcServer.mount();
+    grpcServer.mount({ container: containerOf(this) });
     await grpcServer.listen();
   }
 
