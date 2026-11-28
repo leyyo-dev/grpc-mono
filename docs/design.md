@@ -238,7 +238,9 @@ wire field, like the HTTP status; it is derived from the error, never chosen per
 
 ## Lifecycle
 
-`GrpcServerHost` mounts the controllers on `@OnReady` and starts listening; on `@OnDrain` it
+`GrpcServerHost` mounts the controllers of its application's container (`containerOf(this)`, as
+the HTTP server, the broker listeners and the scheduler do; `grpcServer.mount()` by hand takes the
+global container) on `@OnReady` and starts listening; on `@OnDrain` it
 stops taking calls and waits for the running ones (grpc-js `tryShutdown`, Connect closing its
 HTTP/2 sessions), then forces the rest closed.
 

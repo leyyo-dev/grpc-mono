@@ -442,6 +442,33 @@ part of the devops work. Not available yet.
 
 **grpc-u35**
 
+## The services of the application, not of the process (2026-11-28)
+
+**Situation.** A test starts an application with its own `classes`: one gRPC controller and the
+server host. The test file also defines a controller that would fail the mount (a method its
+service does not have), for another test. Mounting every controller of the process would stop the
+start, or serve a service the application never listed.
+
+**In NestJS.** A gRPC controller is served when its module is imported into the application (or
+the testing module); the module graph decides.
+
+**What Leyyo offers.** `GrpcServerHost` mounts the `@GrpcController` classes of its application's
+container (`containerOf(this)`), as the HTTP server does. `grpcServer.mount({ container })` and
+`grpcServer.mount({ controllers })` choose the same way by hand; `grpcServer.mount()` takes the
+global container.
+
+```ts
+const lifecycle = testTool.lifecycle([GrpcServerHost, EachGrpc]);
+await lifecycle.start(); // the other controller of the file is not mounted
+```
+
+**What it brings.**
+
+- Two applications, or two tests, in one process serve only their own services.
+- The overrides of a test container reach the handlers.
+
+**grpc-u159** grpc-t158
+
 ## At parity with NestJS
 
 Some features work about as well in Nest's gRPC transport and need no story of their own:
