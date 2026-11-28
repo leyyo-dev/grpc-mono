@@ -11,7 +11,8 @@ a CI runs needs it.
 
 | Folder               | Package               | Role                                                   |
 | -------------------- | --------------------- | ------------------------------------------------------ |
-| `workspaces/base`    | `@leyyo/grpc`         | both areas, controllers, clients, suites               |
+| `workspaces/base`    | `@leyyo/grpc`         | both areas, controllers, clients, the suite's fakes    |
+| `workspaces/testing` | `@leyyo/grpc-testing` | `grpcSuite`, on Vitest (a dev dependency)              |
 | `workspaces/grpcjs`  | `@leyyo/grpc-grpcjs`  | `GrpcJsServerProvider`, `GrpcJsClientProvider`         |
 | `workspaces/connect` | `@leyyo/grpc-connect` | `ConnectServerProvider`, `ConnectClientProvider`       |
 | `workspaces/web`     | `@leyyo/grpc-web`     | `grpcWeb`, `GrpcWebHost` (gRPC-Web on `@leyyo/server`) |
@@ -44,8 +45,10 @@ package's `src/namespace.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `le
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
-- Every provider runs the shared provider tests of `@leyyo/grpc/testing` on a real port, also
-  against the other provider.
+- Every provider runs the shared provider tests (`grpcSuite` of `@leyyo/grpc-testing`, a dev
+  dependency next to Vitest) on a real port, also against the other provider. The service, the
+  controller and the messages they use (`SuiteService`, `SuiteGrpc`, ...) are in
+  `@leyyo/grpc/testing`, which needs no Vitest.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
 - Shared helpers come from the registry: `testTool` of `@leyyo/core/testing` (config sources, the
   errors a call throws or rejects with, a recording hook transport) and `vitestKit.tempFolder` of

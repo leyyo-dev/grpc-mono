@@ -34,6 +34,8 @@ Workspaces (each versions on its own):
 
 - `workspaces/base`: `@leyyo/grpc`, the areas, the controllers, the clients and the errors
   (`x-be-component`).
+- `workspaces/testing`: `@leyyo/grpc-testing`, the shared provider tests on Vitest, a dev
+  dependency of tests only (`x-be-component`).
 - `workspaces/grpcjs`: `@leyyo/grpc-grpcjs`, the providers on `@grpc/grpc-js` (`x-be-component`).
 - `workspaces/connect`: `@leyyo/grpc-connect`, the providers on Connect-ES (`x-be-component`).
 - `workspaces/web`: `@leyyo/grpc-web`, gRPC-Web for browsers on the port of the HTTP server (`x-be-component`).

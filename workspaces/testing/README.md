@@ -36,8 +36,9 @@ Stability: stable — follows semantic versioning from 1.0.
 
 # @leyyo/grpc-testing
 
-The shared tests of the grpc packages, on Vitest: every package built on `@leyyo/grpc` runs
-them from its own test file against its own connection, so all of them keep the same behaviour.
+The shared tests of the gRPC providers, on Vitest: every provider package runs them from its own
+test file on a real port, the server provider serving the suite's controller and the client
+provider calling it, so all of them keep the same behaviour.
 
 ```bash
 npm install --save-dev vitest @leyyo/grpc-testing
@@ -45,6 +46,8 @@ npm install --save-dev vitest @leyyo/grpc-testing
 
 ```ts
 import { grpcSuite } from '@leyyo/grpc-testing';
+
+grpcSuite(1, { server: (o) => GrpcJsServerProvider.create().grpc(o).attach() /* , ... */ });
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -53,4 +56,8 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/grpc/testing`.
 
 ## Exports
 
-- `grpcSuite`
+- `grpcSuite`: runs the shared tests on a real port; the two providers may be of two libraries, to prove the wire between them.
+
+Types:
+
+- `GrpcSuiteSetup`: what the test file attaches: `server` and `client`, the two providers, and `target`, a client of the suite's service.
