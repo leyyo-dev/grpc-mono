@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/grpc-web",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "gRPC-Web of the Leyyo platform: browsers call the gRPC services of @leyyo/grpc on the port of the HTTP server (@leyyo/server), through Connect-ES",
   "keywords": [
     "leyyo",
     "grpc",
     "grpc-web",
     "connect",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
