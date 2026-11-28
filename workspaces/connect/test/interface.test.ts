@@ -1,7 +1,15 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Fqn, Output, packageAssets, provider, testResets, typeRecords } from '@leyyo/core';
-import { testMatch } from '@leyyo/core/testing';
+import {
+  Fqn,
+  Output,
+  packageAssets,
+  provider,
+  testResets,
+  typeRecords,
+  ValidationError,
+} from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { vitestKit } from '@leyyo/test/vitest';
 import {
   GrpcApi,
@@ -82,6 +90,46 @@ class ParcelGrpc extends ParcelApi {
   }
 }
 
+/** Client and bidi streams of interfaces: each request typed by the recorded item. */
+@GrpcApi('depot.v1.TallyService', { numbers })
+@Fqn('ifacetest.TallyApi')
+class TallyApi {
+  @Rpc({ stream: 'client' })
+  count(parcels: AsyncIterable<Parcel>): Promise<ParcelId> {
+    return rpcContract(parcels);
+  }
+
+  @Rpc({ stream: 'bidi' })
+  relabel(parcels: AsyncIterable<Parcel>): AsyncIterable<Parcel> {
+    return rpcContract(parcels);
+  }
+}
+
+@GrpcController(TallyApi)
+class TallyGrpc extends TallyApi {
+  override async count(parcels: AsyncIterable<Parcel>): Promise<ParcelId> {
+    let total = 0;
+    for await (const parcel of parcels) {
+      total += parcel.id;
+    }
+    return { parcelId: total };
+  }
+
+  override async *relabel(parcels: AsyncIterable<Parcel>): AsyncIterable<Parcel> {
+    for await (const parcel of parcels) {
+      yield { id: parcel.id, label: parcel.label.toUpperCase() };
+    }
+  }
+}
+
+/** The parcels a client sends, as plain data; a label of `''` breaks `PlainText`. */
+async function* parcelsOf(...labels: string[]): AsyncIterable<Parcel> {
+  for (const [index, label] of labels.entries()) {
+    await Promise.resolve();
+    yield { id: index + 1, label };
+  }
+}
+
 /** A contract whose method takes an input that neither `@Input` nor a record types. */
 @GrpcApi('depot.v1.LostService')
 @Fqn('ifacetest.LostApi')
@@ -116,6 +164,9 @@ function recordTypes(): void {
         },
         'ifacetest.ParcelApi.ping': { output: 'void' },
         'ifacetest.ParcelApi.echo': { input: 'ifacetest.Parcel', output: 'ifacetest.Parcel' },
+        // A stream parameter recorded as its item, as `leyyo gen` records it.
+        'ifacetest.TallyApi.count': { input: 'ifacetest.Parcel', output: 'ifacetest.ParcelId' },
+        'ifacetest.TallyApi.relabel': { input: 'ifacetest.Parcel', output: 'ifacetest.Parcel' },
       },
     }),
   }).path;
@@ -195,5 +246,51 @@ describe('messages of interfaces', () => {
     }
     testMatch.same(ids, [11, 12]);
     testMatch.like(await parcels.echo({ id: 3, label: 'x' }), { parcelId: 3 });
+  });
+
+  /** Serves `TallyGrpc` and gives its client. */
+  async function tally(name: string): Promise<TallyApi> {
+    recordTypes();
+    ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
+    ConnectClientProvider.create().attach();
+    grpcServer.mount({ controllers: [TallyGrpc] });
+    const address = await grpcServer.listen();
+    return GrpcClient.create(name)
+      .contract(TallyApi)
+      .target(`127.0.0.1:${String(address?.port)}`)
+      .options({ timeoutMs: 5_000 })
+      .attach()
+      .asContract(TallyApi);
+  }
+
+  test('[grpc-t156] a client-streaming and a bidi method take each request as the recorded interface', async () => {
+    const tallies = await tally('tallies');
+    testMatch.like(await tallies.count(parcelsOf('a', 'b', 'c')), { parcelId: 6 });
+    testMatch.like(await tallies.count(parcelsOf()), { parcelId: 0 });
+    const relabeled: Parcel[] = [];
+    for await (const parcel of tallies.relabel(parcelsOf('a', 'b'))) {
+      relabeled.push(parcel);
+    }
+    testMatch.same(relabeled, [
+      { id: 1, label: 'A' },
+      { id: 2, label: 'B' },
+    ]);
+  });
+
+  test('[grpc-t157] a request of a stream that breaks the recorded interface fails the call with ValidationError', async () => {
+    const tallies = await tally('tallies-broken');
+    const countError = await testTool.rejectionOf(tallies.count(parcelsOf('a', '')));
+    assert.ok(countError instanceof ValidationError);
+    const relabeled: string[] = [];
+    const relabelError = await testTool.rejectionOf(
+      (async () => {
+        for await (const parcel of tallies.relabel(parcelsOf('a', '', 'c'))) {
+          relabeled.push(parcel.label);
+        }
+      })(),
+    );
+    assert.ok(relabelError instanceof ValidationError);
+    // The request before the broken one was answered.
+    testMatch.same(relabeled, ['A']);
   });
 });
