@@ -11,7 +11,7 @@ import {
   type GrpcServiceRoute,
 } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
-import { grpcSuite } from '@leyyo/grpc/testing/suite';
+import { grpcSuite } from '@leyyo/grpc-testing';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
 grpcSuite(2, {

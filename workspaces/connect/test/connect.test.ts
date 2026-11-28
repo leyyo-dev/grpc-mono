@@ -1,6 +1,6 @@
 import { GrpcClient } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
-import { grpcSuite } from '@leyyo/grpc/testing/suite';
+import { grpcSuite } from '@leyyo/grpc-testing';
 import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
 
 // The server of Connect, called by the client of Connect.

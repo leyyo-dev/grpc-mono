@@ -2,8 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     "workspaces/base": {
-      "ignore": ["src/gen/**"],
-      "ignoreDependencies": ["vitest"]
+      "ignore": ["src/gen/**"]
     }
   },
   "ignoreBinaries": ["openssl"]

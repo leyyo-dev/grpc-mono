@@ -69,7 +69,7 @@ under way, so the server it opens is closed too. A code-first `date` that is no 
 `TimestampInvalidError` (400, `INVALID_ARGUMENT`); an integer field (`int64`) without a whole
 number (`1.5`, `NaN`, a text that is no integer) is `IntegerInvalidError` (400,
 `INVALID_ARGUMENT`), raised on the client before the call is sent.
-Providers run the shared tests of `@leyyo/grpc/testing/suite` (`grpcSuite`). The design is in
+Providers run the shared tests of `@leyyo/grpc-testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
 ## Methods without security

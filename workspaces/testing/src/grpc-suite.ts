@@ -15,30 +15,34 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import {
-  OrderSchema,
-  OrderStatus,
-  SuiteService,
-  WaitRequestSchema,
-  type LineSchema,
-  type TraceReply,
-} from '../../gen/leyyo/grpc/suite/suite_pb.ts';
-import { ErrorInfoSchema } from '../../gen/google/rpc/error_details_pb.ts';
-import {
+  GrpcClient,
+  GrpcClientCanceledError,
+  GrpcClientNetworkError,
+  GrpcClientProvider,
+  grpcClients,
+  GrpcClientTimeoutError,
+  grpcHealth,
+  grpcServer,
+  GrpcServerProvider,
+  grpcStatus,
   Health,
   HealthCheckResponse_ServingStatus as ServingStatus,
-} from '../../gen/grpc/health/v1/health_pb.ts';
-import { GrpcClient, grpcClients } from '../../client/client.ts';
-import { GrpcClientCanceledError } from '../../client/errors/grpc-client-canceled.error.ts';
-import { GrpcClientNetworkError } from '../../client/errors/grpc-client-network.error.ts';
-import { GrpcClientTimeoutError } from '../../client/errors/grpc-client-timeout.error.ts';
-import { GrpcClientProvider, type GrpcClientOptions } from '../../client/provider.ts';
-import { GrpcServerProvider, type GrpcServerOptions } from '../../server/provider.ts';
-
-import { grpcHealth } from '../../server/health.ts';
-import { grpcServer } from '../../server/server.ts';
-import { grpcStatus } from '../../wire/status.ts';
-
-import { OrderLockedError, SuiteGrpc, suiteTenant, waits } from '../suite-grpc.ts';
+  type GrpcClientOptions,
+  type GrpcServerOptions,
+} from '@leyyo/grpc';
+import {
+  ErrorInfoSchema,
+  OrderLockedError,
+  OrderSchema,
+  OrderStatus,
+  SuiteGrpc,
+  suiteTenant,
+  SuiteService,
+  WaitRequestSchema,
+  waits,
+  type LineSchema,
+  type TraceReply,
+} from '@leyyo/grpc/testing';
 
 /**
  * The behaviour every gRPC provider must have, run on a real port: the server provider serves the

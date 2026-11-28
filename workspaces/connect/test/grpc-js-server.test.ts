@@ -1,6 +1,6 @@
 import { GrpcClient } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
-import { grpcSuite } from '@leyyo/grpc/testing/suite';
+import { grpcSuite } from '@leyyo/grpc-testing';
 import { ConnectClientProvider } from '@leyyo/grpc-connect';
 import { GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 

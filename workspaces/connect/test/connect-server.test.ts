@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { DeveloperError, ServiceUnavailableError } from '@leyyo/core';
 import { GrpcClient } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
-import { grpcSuite } from '@leyyo/grpc/testing/suite';
+import { grpcSuite } from '@leyyo/grpc-testing';
 import { GrpcJsClientProvider } from '@leyyo/grpc-grpcjs';
 import { ConnectServerProvider } from '@leyyo/grpc-connect';
 
