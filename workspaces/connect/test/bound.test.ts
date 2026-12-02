@@ -128,6 +128,23 @@ describe('a contract bound to the service of another .proto', () => {
     );
   });
 
+  test('[grpc-t170] a client of a bound contract is external unless told: the .proto may be of a third party', () => {
+    ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
+    const bound = GrpcClient.create('bound-default')
+      .contract(SuiteApi)
+      .target('127.0.0.1:1')
+      .attach();
+    assert.equal(bound.audience, 'external');
+    assert.equal(bound.shouldPassAuthErrors, false);
+    const own = GrpcClient.create('bound-own')
+      .contract(SuiteApi)
+      .target('127.0.0.1:1')
+      .options({ audience: 'internal' })
+      .attach();
+    assert.equal(own.audience, 'internal');
+    assert.equal(own.shouldPassAuthErrors, true);
+  });
+
   test('[grpc-t84] a controller serves the service of another .proto with DTOs; its rules still hold', async () => {
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();

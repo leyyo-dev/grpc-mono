@@ -239,8 +239,11 @@ test('[orders-t1] the .proto of OrderApi is up to date', async () => {
 
 `audience` (`.options({ audience })`) says who the client calls: `internal`, a service of the same
 system, or `external`, a third party. It is `internal` when the client calls a code-first contract
-(`.contract(OrderApi)`, or `.service(...)` with the service of one), `external` otherwise (a
-service generated from a `.proto`, with or without `tls`); an unknown value is the developer error
+(`.contract(OrderApi)`, or `.service(...)` with the service of one), `external` otherwise: a
+service generated from a `.proto`, with or without `tls`, and also a contract bound to another
+`.proto` (`@GrpcApi(name, { service })`), since that `.proto` may be a third party's; give
+`audience: 'internal'` when it is a service of the same system (grpc-t170). **Behaviour change:**
+a bound contract made the client internal before; an unknown value is the developer error
 `leyyo.grpc.client.invalid-options`. The same option, with the same values and defaults, is on
 `HttpClient` of `@leyyo/http`.
 

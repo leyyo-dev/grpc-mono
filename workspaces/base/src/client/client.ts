@@ -287,7 +287,10 @@ export class GrpcClient<S extends DescService = DescService> {
     this.remote = config.remote ?? this._remoteOf(target);
     this._view = grpcContract.findView(service);
     // A code-first contract is served by a service of the same system.
-    this.audience = config.audience ?? (this._view === undefined ? 'external' : 'internal');
+    // A contract bound to another .proto (`@GrpcApi(name, { service })`) may stand for a third party's
+    // service, so only a code-first contract makes the client internal by itself.
+    this.audience =
+      config.audience ?? (this._view === undefined || this._view.isBound ? 'external' : 'internal');
     this.shouldPassAuthErrors = config.shouldPassAuthErrors ?? this.audience === 'internal';
   }
 
@@ -875,7 +878,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
           option: 'audience',
           value: config.audience,
           hint: 'The audience says whether the target is a service of the same system (it gets the context, its errors are revived) or a third party (it gets neither).',
-          fix: "Give audience: 'internal' or audience: 'external', or leave it out: internal for a code-first contract, external otherwise.",
+          fix: "Give audience: 'internal' or audience: 'external', or leave it out: internal for a code-first contract, external otherwise (also for a contract bound to another .proto).",
         },
       );
     }
