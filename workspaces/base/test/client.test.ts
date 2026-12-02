@@ -135,11 +135,14 @@ function attached(
   if (provider.find(GrpcClientProvider) === undefined) {
     FakeClientProvider.create().client({ timeoutMs: 5_000 }).attach();
   }
-  return GrpcClient.create(name)
-    .service(SuiteService)
-    .target('orders:50052')
-    .options(config)
-    .attach();
+  return (
+    GrpcClient.create(name)
+      .service(SuiteService)
+      .target('orders:50052')
+      // A target off loopback needs TLS (common-1660); the fake channel takes it as it is.
+      .options({ tls: true, ...config })
+      .attach()
+  );
 }
 
 /** The metadata of the last call the channel was given. */
@@ -280,7 +283,11 @@ describe('the audience of a client', () => {
     const plain = attached({}, 'plain');
     assert.equal(plain.audience, 'external');
     assert.equal(plain.shouldPassAuthErrors, false);
-    const contract = GrpcClient.create('ping').contract(PingApi).target('ping:50052').attach();
+    const contract = GrpcClient.create('ping')
+      .contract(PingApi)
+      .target('ping:50052')
+      .options({ tls: true })
+      .attach();
     assert.equal(contract.audience, 'internal');
     assert.equal(contract.shouldPassAuthErrors, true);
     const told = attached({ audience: 'internal', shouldPassAuthErrors: false }, 'told');

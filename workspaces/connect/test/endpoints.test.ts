@@ -144,7 +144,7 @@ for (const [tech, server, client] of pairs) {
       GrpcClient.create('billing')
         .service(SuiteService)
         .target('billing.internal:50052')
-        .options({ remote: 'billing-service' })
+        .options({ remote: 'billing-service', tls: true })
         .attach();
       const remotes = remotesOf('billing');
       assert.ok(remotes.length > 0);
@@ -156,10 +156,12 @@ for (const [tech, server, client] of pairs) {
       const cluster = GrpcClient.create('cluster')
         .service(SuiteService)
         .target('order-service.orders.svc.cluster.local:50052')
+        .options({ tls: true })
         .attach();
       const short = GrpcClient.create('short')
         .service(SuiteService)
         .target('order-service:50052')
+        .options({ tls: true })
         .attach();
       assert.equal(cluster.remote, 'order-service');
       assert.equal(short.remote, 'order-service');

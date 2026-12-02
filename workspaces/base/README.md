@@ -43,6 +43,7 @@ export class OrderGrpc {
   async *watch(input: WatchRequest): AsyncIterable<MessageInitShape<typeof OrderSchema>> { ... }
 }
 
+// In-cluster plaintext needs TRANSPORT_TRUSTED_HOSTS (a mesh doing mTLS) or tls; see TLS below.
 const orders = GrpcClient.create('orders').service(OrderService).target('orders:50052').attach();
 const order = await orders.call('getOrder', { orderId: 7n });
 for await (const changed of orders.callServerStream('watchOrders', { userId })) { ... }
@@ -290,9 +291,20 @@ nearest one wins. A call over a threshold that did not fail is logged by `leyyo.
 
 ## TLS
 
-Inside the cluster calls are plaintext. A call that leaves it gives the client `tls`: `true`
-checks the server against the system's CAs, options give own CAs, a client certificate for
-mutual TLS, or the name the server certificate carries. Every value is PEM text from a secret.
+A client gives `tls`: `true` checks the server against the system's CAs, options give own CAs, a
+client certificate for mutual TLS, or the name the server certificate carries. Every value is PEM
+text from a secret.
+
+Since 2026-12-02 (common-1660) a client without `tls` to a target off loopback is refused at attach
+(`leyyo.core.transport.refused`, the transport policy of `@leyyo/core`); before, it went in
+plaintext. A plaintext client inside the cluster behind a service mesh doing mTLS states it once for
+the deployment, `TRANSPORT_TRUSTED_HOSTS=*.svc.cluster.local;*.svc` with
+`TRANSPORT_TRUSTED_REASON`, or per client with `insecure: { reason }` (from the application's
+config, a `TransportInsecureConfig` field that reads `<PREFIX>_INSECURE_REASON`). The reason is
+required in `staging` and `production`; every exception is warned about once and listed in the
+health output (`transport-exceptions`). A target on loopback (`127.0.0.1`, `localhost`, `[::1]`)
+needs nothing. Metadata keys that look like credentials (`authorization`, `*-token`, `*-key`) are
+reported as credentials.
 
 ```ts
 GrpcClient.create('payments')

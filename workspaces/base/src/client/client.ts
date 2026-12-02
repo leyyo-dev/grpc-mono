@@ -19,6 +19,8 @@ import {
   serialize,
   setupError,
   testResets,
+  transportPolicy,
+  type TransportInsecure,
 } from '@leyyo/core';
 import { rpcsOf } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
@@ -50,6 +52,9 @@ import {
 } from './provider.ts';
 
 const log = logger.named('leyyo.grpc.GrpcClient');
+
+/** Metadata keys that carry credentials, for the report to the transport policy. */
+const CREDENTIAL_KEY = /auth|token|key|secret|password|cookie/i;
 
 /** Options of a `GrpcClient` (`.options(...)`). */
 export interface GrpcClientConfig {
@@ -93,9 +98,20 @@ export interface GrpcClientConfig {
   /**
    * TLS for a call that leaves the cluster: `true` checks the server against the system's CAs;
    * options give own CAs, a client certificate (mutual TLS) or the expected server name.
-   * Plaintext without it, as inside the cluster.
+   * Plaintext without it: then the target must be on loopback, in the trusted network of the
+   * deployment (`TRANSPORT_TRUSTED_HOSTS`), or the client needs `insecure` (common-1660).
    */
   readonly tls?: boolean | GrpcTls;
+  /**
+   * The exception of the client from the transport policy of `@leyyo/core` (`transportPolicy`,
+   * common-1660): a client without `tls` to a target off loopback is refused at attach
+   * (`leyyo.core.transport.refused`) unless it has `insecure: { reason: 'mTLS by the mesh' }` or
+   * its host is in `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging` and
+   * `production` (from the application's config: a `TransportInsecureConfig` field reads
+   * `<PREFIX>_INSECURE_REASON`); every exception is warned about once and listed in the health
+   * output (`transport-exceptions`).
+   */
+  readonly insecure?: TransportInsecure;
   /** The thresholds of every call of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
 }
@@ -292,6 +308,17 @@ export class GrpcClient<S extends DescService = DescService> {
     this.audience =
       config.audience ?? (this._view === undefined || this._view.isBound ? 'external' : 'internal');
     this.shouldPassAuthErrors = config.shouldPassAuthErrors ?? this.audience === 'internal';
+    // Every client that leaves the machine goes over TLS, whatever the environment
+    // (common-1660): the core decides; a plaintext target on loopback needs nothing.
+    transportPolicy.check({
+      kind: 'grpc',
+      name,
+      address: target,
+      tls: config.tls === undefined || config.tls === false ? 'none' : 'verified',
+      hasCredentials: Object.keys(config.metadata ?? {}).some((k) => CREDENTIAL_KEY.test(k)),
+      insecure: config.insecure,
+      setting: 'the tls option of the GrpcClient, or its insecure option',
+    });
   }
 
   /**
@@ -897,7 +924,9 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.grpc.client.attached`,
    * `leyyo.grpc.client.missing-options`, `leyyo.grpc.client.invalid-target`,
-   * `leyyo.grpc.client.duplicate-name`.
+   * `leyyo.grpc.client.duplicate-name`; `leyyo.core.transport.refused` for a target off loopback
+   * without `tls` and without `insecure`, `leyyo.core.transport.no-reason` for one without a reason
+   * in `staging` or `production`.
    */
   attach(): GrpcClient<S> {
     this._assertOpen();
