@@ -90,11 +90,14 @@ async function serve(env: Record<string, string>): Promise<GrpcClient<typeof Sui
   GrpcJsClientProvider.create().attach();
   grpcServer.mount({ controllers: [ShopGrpc, StockGrpc, ProbeGrpc] });
   const address = await grpcServer.listen();
-  return GrpcClient.create('suite')
-    .service(SuiteService)
-    .target(`127.0.0.1:${String(address?.port)}`)
-    .options({ timeoutMs: 5_000 })
-    .attach();
+  return (
+    GrpcClient.create('suite')
+      .service(SuiteService)
+      .target(`127.0.0.1:${String(address?.port)}`)
+      // A service of the same system: its errors are revived, with their messages.
+      .options({ timeoutMs: 5_000, audience: 'internal' })
+      .attach()
+  );
 }
 
 /** The targets of the `leyyo.grpc.method.unsecured` warnings from now on, until the test ends. */

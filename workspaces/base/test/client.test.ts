@@ -3,28 +3,40 @@ import { strict as assert } from 'node:assert';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   asl,
+  BadRequestError,
   ConflictError,
+  DeveloperError,
+  Field,
+  ForbiddenError,
+  Input,
   NotFoundError,
+  Output,
   provider,
   type ProviderFactory,
   ServiceUnavailableError,
+  UnauthorizedError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  GrpcApi,
   GrpcClient,
   GrpcClientNetworkError,
+  GrpcClientUpstreamError,
   GrpcClientProvider,
   GrpcClientSetup,
   grpcClients,
   grpcStatus,
   type GrpcCallRequest,
   type GrpcChannel,
+  type GrpcClientConfig,
   type GrpcClientSetupOptions,
   type GrpcFailure,
   type GrpcReply,
   type GrpcStream,
+  Rpc,
+  rpcContract,
 } from '@leyyo/grpc';
-import { SuiteService } from '@leyyo/grpc/testing';
+import { SuiteService, suiteTenant } from '@leyyo/grpc/testing';
 import { GRPC_INBOUND } from '../src/wire/inbound.ts';
 
 const CANCELLED: GrpcFailure = { code: 1, message: 'cancelled', details: [] };
@@ -112,9 +124,45 @@ class FakeClientProvider extends GrpcClientProvider<undefined> {
   }
 }
 
-function attached(): GrpcClient<typeof SuiteService> {
-  FakeClientProvider.create().client({ timeoutMs: 5_000 }).attach();
-  return GrpcClient.create('fake').service(SuiteService).target('orders:50052').attach();
+/**
+ * The provider, then a client of the suite's service; `internal` unless the config says otherwise,
+ * as the tests of its errors call a service of the same system.
+ */
+function attached(
+  config: GrpcClientConfig = { audience: 'internal' },
+  name = 'fake',
+): GrpcClient<typeof SuiteService> {
+  if (provider.find(GrpcClientProvider) === undefined) {
+    FakeClientProvider.create().client({ timeoutMs: 5_000 }).attach();
+  }
+  return GrpcClient.create(name)
+    .service(SuiteService)
+    .target('orders:50052')
+    .options(config)
+    .attach();
+}
+
+/** The metadata of the last call the channel was given. */
+function lastMetadata(): Readonly<Record<string, string>> {
+  return channel.requests.at(-1)?.metadata ?? {};
+}
+
+/** The id of a ping. */
+class PingDto {
+  @Field('leyyo.core.Integer') id!: number;
+}
+
+/** A code-first contract: a service of the same system. */
+@GrpcApi('test.grpc.audience.PingService', {
+  numbers: { messages: { PingDto: { numbers: { id: 1 }, reserved: [] } }, enums: {} },
+})
+class PingApi {
+  @Rpc()
+  @Input(PingDto)
+  @Output(PingDto)
+  ping(input: PingDto): Promise<PingDto> {
+    return rpcContract(input);
+  }
 }
 
 afterEach(() => {
@@ -192,5 +240,141 @@ describe('the errors and the limits of a call', () => {
     });
     assert.equal(failed, thrown);
     assert.equal(seen.length, 2);
+  });
+});
+
+describe('the audience of a client', () => {
+  test('[grpc-t160] an external client sends no context; the flags still override the audience', async () => {
+    const sent = async (
+      config: GrpcClientConfig,
+      name: string,
+    ): Promise<Record<string, string>> => {
+      const client = attached(config, name);
+      await asl.run(
+        'test',
+        () => {
+          suiteTenant.set('tenantId', 't-8');
+          return client.call('getOrder', { orderId: 1n }, { metadata: { user: 'ada' } });
+        },
+        { correlationId: 'corr-1' },
+      );
+      return { ...lastMetadata() };
+    };
+    const internal = await sent({ audience: 'internal' }, 'internal');
+    assert.equal(internal['correlation-id'], 'corr-1');
+    assert.equal(internal['baggage'], 'leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
+    assert.equal(internal['user'], 'ada');
+    // External: only the metadata given in code.
+    testMatch.same(await sent({ audience: 'external' }, 'external'), { user: 'ada' });
+    testMatch.same(await sent({}, 'by-default'), { user: 'ada' });
+    // The flags win over the audience, as on HTTP; shouldPropagate follows the correlation flag.
+    const opted = await sent({ audience: 'external', shouldSendCorrelationId: true }, 'opted');
+    assert.equal(opted['correlation-id'], 'corr-1');
+    assert.equal(opted['baggage'], 'leyyo.grpc.suite.Tenant.tenantId=%22t-8%22');
+    const quiet = await sent({ audience: 'internal', shouldPropagate: false }, 'quiet');
+    assert.equal(quiet['correlation-id'], 'corr-1');
+    assert.equal(quiet['baggage'], undefined);
+  });
+
+  test('[grpc-t161] the audience is internal for a code-first contract, external otherwise; an unknown one is refused', () => {
+    const plain = attached({}, 'plain');
+    assert.equal(plain.audience, 'external');
+    assert.equal(plain.shouldPassAuthErrors, false);
+    const contract = GrpcClient.create('ping').contract(PingApi).target('ping:50052').attach();
+    assert.equal(contract.audience, 'internal');
+    assert.equal(contract.shouldPassAuthErrors, true);
+    const told = attached({ audience: 'internal', shouldPassAuthErrors: false }, 'told');
+    assert.equal(told.audience, 'internal');
+    assert.equal(told.shouldPassAuthErrors, false);
+    const refused = testTool.errorOf(() =>
+      GrpcClient.create('odd')
+        .service(SuiteService)
+        .options({ audience: 'partner' as never }),
+    );
+    assert.ok(refused instanceof DeveloperError);
+    assert.equal(refused.message.includes('audience'), true);
+    testMatch.like(refused.params, { option: 'audience', value: 'partner' });
+  });
+
+  test('[grpc-t162] an external client revives nothing; a refusal of the remote is a 502 unless passed on', async () => {
+    const failedWith = async (
+      client: GrpcClient,
+      name: string,
+      status: number,
+    ): Promise<unknown> => {
+      channel.reply = {
+        ok: false,
+        failure: grpcStatus.failureOf(
+          { name, message: `${name} said so`, params: { id: 7 } },
+          status,
+        ),
+      };
+      return testTool.rejectionOf(client.call('getOrder', { orderId: 1n }));
+    };
+    const external = attached({ audience: 'external' }, 'external');
+    // The class of the status, never the remote's class, params or message.
+    const named = await failedWith(external, 'NotFoundError', 404);
+    assert.ok(named instanceof NotFoundError);
+    assert.equal(named.params['id'], undefined);
+    assert.equal(named.message.includes('said so'), false);
+    assert.equal(typeof named.params['durationMs'], 'number');
+    const busy = await failedWith(external, 'ServiceUnavailableError', 503);
+    assert.ok(busy instanceof ServiceUnavailableError);
+    assert.ok(!(busy instanceof GrpcClientNetworkError));
+    for (const [name, status] of [
+      ['UnauthorizedError', 401],
+      ['ForbiddenError', 403],
+    ] as const) {
+      const refused = await failedWith(external, name, status);
+      assert.ok(refused instanceof GrpcClientUpstreamError, name);
+      assert.equal(refused.params['status'], status);
+      assert.equal(refused.params['path'], '/leyyo.grpc.suite.SuiteService/GetOrder');
+    }
+    // An internal client passes them on, unless told otherwise.
+    const internal = attached({ audience: 'internal' }, 'internal');
+    assert.ok((await failedWith(internal, 'UnauthorizedError', 401)) instanceof UnauthorizedError);
+    assert.ok((await failedWith(internal, 'ForbiddenError', 403)) instanceof ForbiddenError);
+    const strict = attached({ audience: 'internal', shouldPassAuthErrors: false }, 'strict');
+    assert.ok(
+      (await failedWith(strict, 'UnauthorizedError', 401)) instanceof GrpcClientUpstreamError,
+    );
+    const lenient = attached({ audience: 'external', shouldPassAuthErrors: true }, 'lenient');
+    const passed = await failedWith(lenient, 'UnauthorizedError', 401);
+    assert.ok(passed instanceof UnauthorizedError);
+    // Passed on by the class of its status: an external client still revives nothing.
+    assert.equal(passed.params['id'], undefined);
+  });
+});
+
+describe('the metadata of a call', () => {
+  test('[grpc-t163] a metadata value gRPC cannot carry is a bad request, nothing sent and the value never in the error', async () => {
+    const client = attached();
+    const before = channel.requests.length;
+    for (const value of ['a\r\nset-cookie: x', 'tab\there', 'café', '\u0000', 'emoji 🙂']) {
+      const failed = await testTool.rejectionOf(
+        client.call('getOrder', { orderId: 1n }, { metadata: { 'tenant-id': value } }),
+      );
+      assert.ok(failed instanceof BadRequestError, JSON.stringify(value));
+      testMatch.like(failed.params, {
+        key: 'tenant-id',
+        path: '/leyyo.grpc.suite.SuiteService/GetOrder',
+        target: 'orders:50052',
+      });
+      assert.equal(JSON.stringify(failed.params).includes(value), false);
+      assert.equal(failed.message.includes(value), false);
+    }
+    // The client's own metadata is checked on every call, as sent.
+    const configured = attached(
+      { audience: 'internal', metadata: { 'api-key': 'x\ny' } },
+      'configured',
+    );
+    assert.ok(
+      (await testTool.rejectionOf(configured.call('getOrder', { orderId: 1n }))) instanceof
+        BadRequestError,
+    );
+    assert.equal(channel.requests.length, before);
+    // Printable ASCII and spaces go out as they are.
+    await client.call('getOrder', { orderId: 1n }, { metadata: { 'tenant-id': ' a-Z ~!' } });
+    assert.equal(lastMetadata()['tenant-id'], ' a-Z ~!');
   });
 });

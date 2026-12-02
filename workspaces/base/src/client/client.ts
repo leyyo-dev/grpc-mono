@@ -2,6 +2,7 @@ import {
   type AnyClass,
   asl,
   attachGuard,
+  BadRequestError,
   type BaseError,
   callEndpointTool,
   correlation,
@@ -37,6 +38,8 @@ import type { GrpcStream } from '../wire/stream.ts';
 import { GrpcClientCanceledError } from './errors/grpc-client-canceled.error.ts';
 import { GrpcClientNetworkError } from './errors/grpc-client-network.error.ts';
 import { GrpcClientTimeoutError } from './errors/grpc-client-timeout.error.ts';
+import { GrpcClientUpstreamError } from './errors/grpc-client-upstream.error.ts';
+import { GrpcAudienceItems, type GrpcAudience } from './grpc-audience.ts';
 import {
   checkThreshold,
   checkTimeout,
@@ -54,13 +57,32 @@ export interface GrpcClientConfig {
   readonly timeoutMs?: number;
   /** Text metadata sent with every call; keys in lower case. */
   readonly metadata?: Readonly<Record<string, string>>;
-  /** Sends the correlation id of the active context; `true` by default. */
+  /**
+   * Who the client calls. `internal`, a service of the same system: it gets the call's context
+   * (the correlation id, `baggage`) and its error answers are revived as their own classes.
+   * `external`, a third party: it gets none of the context, and its error answers become the class
+   * of their status. `internal` by default when the client calls a code-first contract
+   * (`.contract(...)`, or a service generated from one), `external` otherwise.
+   */
+  readonly audience?: GrpcAudience;
+  /**
+   * Sends the correlation id of the active context; by default for an `internal` audience only.
+   */
   readonly shouldSendCorrelationId?: boolean;
   /**
-   * Sends the context fields marked `propagate` in the W3C `baggage` metadata; follows
-   * `shouldSendCorrelationId` when it is not given.
+   * Sends the context fields marked `propagate` in the W3C `baggage` metadata. Follows
+   * `shouldSendCorrelationId` by default, which follows the `audience`.
    */
   readonly shouldPropagate?: boolean;
+  /**
+   * Passes an `UNAUTHENTICATED` or `PERMISSION_DENIED` of the remote on to this service's caller
+   * as it is (`UnauthorizedError`, `ForbiddenError`, or the remote's own class of that status).
+   * Otherwise it is `GrpcClientUpstreamError` (502): the remote refused this service, not the
+   * caller, and a vendor's refusal must not sign the caller out. `true` by default for an
+   * `internal` audience (a service of the same system that judges the caller's own token), `false`
+   * for `external`.
+   */
+  readonly shouldPassAuthErrors?: boolean;
   /**
    * The name of the service this client calls (`order-service`), reported as `remote` of its call
    * endpoints. Without it, the first label of the target's host when the host is a name
@@ -176,6 +198,8 @@ const clientEndpoints = new ClientEndpoints();
 
 const TARGET = /^[A-Za-z0-9.-]+:\d{1,5}$|^\[[0-9a-fA-F:]+\]:\d{1,5}$/;
 const METADATA_KEY = /^[a-z0-9][a-z0-9._-]*$/;
+/** A value of an ASCII metadata key: printable ASCII and spaces, never CR, LF or another control. */
+const METADATA_VALUE = /^[\x20-\x7e]*$/;
 
 /**
  * Checks metadata given in code: lower-case keys, no binary (`-bin`) entries.
@@ -198,11 +222,38 @@ function checkMetadata(metadata: Readonly<Record<string, string>> | undefined): 
 }
 
 /**
+ * Refuses a metadata value gRPC cannot carry: an ASCII key (one not ending in `-bin`) takes
+ * printable ASCII and spaces only, never CR, LF, another control character or anything past
+ * ASCII. Checked on the metadata as sent (the client's, the call's and the context's), before the
+ * call goes out. grpc-js threw a native error with the value in its message; Connect failed the
+ * call as `UNAVAILABLE`, an unreachable server. The value itself stays out of the error: it may
+ * come from a caller.
+ * @throws {BadRequestError} a metadata value that cannot be sent.
+ * @see https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md (ASCII-Value)
+ */
+function checkMetadataValues(
+  metadata: Readonly<Record<string, string>>,
+  path: string,
+  target: string,
+): void {
+  for (const [key, value] of Object.entries(metadata)) {
+    if (!key.endsWith('-bin') && !METADATA_VALUE.test(value)) {
+      throw new BadRequestError(`The value of the metadata ${key} cannot be sent`, {
+        path,
+        target,
+        key,
+      });
+    }
+  }
+}
+
+/**
  * Calls one target service: `GrpcClient.create('orders').service(OrderService)
  * .target('orders-service:50052').attach()`, then `client.call('getOrder', { orderId })`. Sends
- * through the provider of the `grpc-client` area, adds the correlation id and the deadline, and
- * turns a failed call into the error the service answered (by its name), or into the HTTP error
- * class of its status.
+ * through the provider of the `grpc-client` area, adds the deadline (and, for an `internal`
+ * audience, the correlation id and the baggage), and turns a failed call into the error the
+ * service answered (by its name, for an `internal` audience only), or into the HTTP error class of
+ * its status.
  */
 export class GrpcClient<S extends DescService = DescService> {
   readonly name: string;
@@ -214,6 +265,10 @@ export class GrpcClient<S extends DescService = DescService> {
    * target's host when the host is a name; `undefined` for an IP address or `localhost`.
    */
   readonly remote: string | undefined;
+  /** Who the client calls: the config's `audience`, else as the client's service implies. */
+  readonly audience: GrpcAudience;
+  /** Whether an `UNAUTHENTICATED` or `PERMISSION_DENIED` is passed on (`shouldPassAuthErrors`). */
+  readonly shouldPassAuthErrors: boolean;
   private readonly _config: GrpcClientConfig;
   private _channel: GrpcChannel | undefined;
   /** The code-first contract of the service: requests and answers are DTO data. */
@@ -231,6 +286,9 @@ export class GrpcClient<S extends DescService = DescService> {
     this._config = config;
     this.remote = config.remote ?? this._remoteOf(target);
     this._view = grpcContract.findView(service);
+    // A code-first contract is served by a service of the same system.
+    this.audience = config.audience ?? (this._view === undefined ? 'external' : 'internal');
+    this.shouldPassAuthErrors = config.shouldPassAuthErrors ?? this.audience === 'internal';
   }
 
   /**
@@ -292,6 +350,9 @@ export class GrpcClient<S extends DescService = DescService> {
    * @throws {GrpcClientTimeoutError} the deadline passed.
    * @throws {GrpcClientNetworkError} the server could not be reached.
    * @throws {GrpcClientCanceledError} the signal canceled the call.
+   * @throws {GrpcClientUpstreamError} the remote answered `UNAUTHENTICATED` or `PERMISSION_DENIED`
+   * and the client does not pass them on (`shouldPassAuthErrors`).
+   * @throws {BadRequestError} a metadata value that cannot be sent; nothing is sent.
    * @throws {DeveloperError} `leyyo.grpc.client.unknown-method`,
    * `leyyo.grpc.client.missing-timeout`, `leyyo.grpc.client.invalid-metadata`,
    * `leyyo.core.provider.missing` without a provider.
@@ -460,16 +521,20 @@ export class GrpcClient<S extends DescService = DescService> {
     );
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     const metadata: Record<string, string> = { ...this._config.metadata, ...options.metadata };
-    if (this._config.shouldSendCorrelationId !== false) {
+    const isInternal = this.audience === 'internal';
+    if (this._config.shouldSendCorrelationId ?? isInternal) {
       const headers: Record<string, string> = {};
       correlation.toHeaders(headers);
       for (const [key, value] of Object.entries(headers)) {
         metadata[key.toLowerCase()] = value;
       }
     }
-    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
+    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? isInternal) {
       propagation.toHeaders(metadata);
     }
+    const path = `/${this.service.typeName}/${method.name}`;
+    // A value the metadata cannot carry is the caller's mistake, refused before anything is sent.
+    checkMetadataValues(metadata, path, this.target);
     clientEndpoints.of(this, sender.tech).get(method.name)?.();
     const tls = this._config.tls;
     this._channel ??=
@@ -477,7 +542,7 @@ export class GrpcClient<S extends DescService = DescService> {
     return {
       method,
       channel: this._channel,
-      path: `/${this.service.typeName}/${method.name}`,
+      path,
       request: {
         metadata,
         timeoutMs: effectiveMs,
@@ -556,10 +621,14 @@ export class GrpcClient<S extends DescService = DescService> {
   }
 
   /**
-   * The error of a failed call: the error the service answered when its class is known here and
-   * fits the gRPC status, with the duration; else the client's error of the status (a cancel, the
-   * deadline, an unreachable server) or the HTTP error class of the status. An error the server
-   * named is never taken for an unreachable server: the server answered.
+   * The error of a failed call. An `UNAUTHENTICATED` or `PERMISSION_DENIED` the client does not
+   * pass on is `GrpcClientUpstreamError` (502). For an `internal` client, the error the service
+   * answered when its class is known here and fits the gRPC status, with the duration; else the
+   * client's error of the status (a cancel, the deadline, an unreachable server) or the HTTP error
+   * class of the status. An `external` client revives nothing: the remote's message and the error
+   * it named go to `sensitive`, so a third party never chooses the class or the message this
+   * service's caller sees. An error the server named is never taken for an unreachable server: the
+   * server answered.
    *
    * An error fits when its own status maps to the gRPC status of the call (a
    * `ServiceUnavailableError` of `UNAVAILABLE`, a `ValidationError` 422 of `INVALID_ARGUMENT`),
@@ -569,21 +638,30 @@ export class GrpcClient<S extends DescService = DescService> {
    */
   private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
     const known = grpcStatus.errorOf(failure);
-    const StatusClass = httpErrorRegistry.find(grpcStatus.statusOf(failure.code));
-    if (known !== undefined) {
+    const status = grpcStatus.statusOf(failure.code);
+    const params = { path: call.path, target: this.target, ...duration };
+    const isInternal = this.audience === 'internal';
+    if (isAuthCode(failure.code) && !this.shouldPassAuthErrors) {
+      return new GrpcClientUpstreamError({
+        ...params,
+        status,
+        $sensitive: { message: failure.message, ...(known === undefined ? {} : { error: known }) },
+      });
+    }
+    const StatusClass = httpErrorRegistry.find(status);
+    if (known !== undefined && isInternal) {
       // The `$` params of an error never travel: a class unknown here takes the call's status.
-      const revived = reviveError(known, grpcStatus.statusOf(failure.code));
-      const status = revived.params['$status'];
+      const revived = reviveError(known, status);
+      const own = revived.params['$status'];
       const isFit =
         (StatusClass !== undefined && revived instanceof StatusClass) ||
-        (typeof status === 'number' && grpcStatus.codeOf(status) === failure.code);
+        (typeof own === 'number' && grpcStatus.codeOf(own) === failure.code);
       if (isFit) {
         revived.params = { ...revived.params, ...duration };
         return revived;
       }
     }
     const { timeoutMs } = call.request;
-    const params = { path: call.path, target: this.target, ...duration };
     if (failure.code === 1) {
       return new GrpcClientCanceledError(params);
     }
@@ -594,8 +672,20 @@ export class GrpcClient<S extends DescService = DescService> {
       return new GrpcClientNetworkError({ ...params, reason: failure.message });
     }
     const ErrorClass = StatusClass ?? InternalServerError;
+    if (!isInternal) {
+      return new ErrorClass({
+        ...params,
+        $sensitive: { message: failure.message, ...(known === undefined ? {} : { error: known }) },
+      });
+    }
     return new ErrorClass(failure.message, params);
   }
+}
+
+/** Whether a gRPC status is a refusal of authentication or authorization. */
+function isAuthCode(code: number): boolean {
+  // UNAUTHENTICATED, PERMISSION_DENIED.
+  return code === 16 || code === 7;
 }
 
 /** The clients of the process, by name. */
@@ -770,9 +860,25 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     return this;
   }
 
-  /** The deadline, metadata and correlation of every call. */
+  /**
+   * The deadline, metadata, audience and correlation of every call.
+   * @throws {DeveloperError} `leyyo.grpc.client.invalid-options`,
+   * `leyyo.grpc.client.invalid-metadata`, `leyyo.grpc.client.repeated-option`.
+   */
   options(config: GrpcClientConfig): this {
     this._once('options', this._config);
+    if (config.audience !== undefined && !GrpcAudienceItems.includes(config.audience)) {
+      throw new DeveloperError(
+        'leyyo.grpc.client.invalid-options',
+        `audience must be internal or external: ${config.audience}`,
+        {
+          option: 'audience',
+          value: config.audience,
+          hint: 'The audience says whether the target is a service of the same system (it gets the context, its errors are revived) or a third party (it gets neither).',
+          fix: "Give audience: 'internal' or audience: 'external', or leave it out: internal for a code-first contract, external otherwise.",
+        },
+      );
+    }
     checkTimeout(config.timeoutMs);
     checkThreshold(config.durationThreshold);
     checkMetadata(config.metadata);

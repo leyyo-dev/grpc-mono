@@ -185,7 +185,9 @@ filter, and nothing turns the error back into a class.
 **What Leyyo offers.** The gRPC status is derived from the error's HTTP status (404 `NOT_FOUND`,
 409 `ALREADY_EXISTS`, 503 `UNAVAILABLE`, ...); the error itself travels in
 `grpc-status-details-bin` as a `google.rpc.Status` with a `google.rpc.ErrorInfo` (`reason` is the
-error's public name, the FQN of a class that has one, `domain` is `leyyo`, `metadata` its params). `GrpcClient` revives the class.
+error's public name, the FQN of a class that has one, `domain` is `leyyo`, `metadata` its params). An `internal`
+`GrpcClient` (a code-first contract, or `audience: 'internal'`) revives the class; an `external`
+one (a third party) gets the class of the status.
 
 ```ts
 try {
@@ -204,8 +206,15 @@ try {
   `GrpcClientTimeoutError`, `GrpcClientCanceledError`, `GrpcClientNetworkError` or the HTTP
   error class of the status (`UNAVAILABLE` gives `ServiceUnavailableError`).
 - Developer errors and unknown errors go out as `INTERNAL` without their details, as in HTTP.
+- A third party never chooses the class, the message or the params this service's caller sees: an
+  external client revives nothing, and the remote's message goes to `sensitive`.
+- A refusal of the remote (`UNAUTHENTICATED`, `PERMISSION_DENIED`) cannot sign the caller out: it
+  is `GrpcClientUpstreamError` (502) unless the client passes it on (`shouldPassAuthErrors`, on by
+  default for an internal client), as `HttpClient` does.
 
 **grpc-u26**
+
+**grpc-e168** grpc-t162, grpc-t165 — an external client revives none of the remote's errors, and an `UNAUTHENTICATED` or `PERMISSION_DENIED` it does not pass on is `GrpcClientUpstreamError` (502)
 
 ## Deadlines and cancels that reach the calls below
 
@@ -280,8 +289,8 @@ services. But a public caller must not be able to set them by sending a header.
 **In NestJS.** Nothing is built in: teams copy fields into `Metadata` by hand on each call, often
 with nestjs-cls, and read them back on the server with no notion of trusted callers.
 
-**What Leyyo offers.** The client sends the correlation id and the context fields marked
-`propagate` in the W3C `baggage` metadata; the server reads them back only when it trusts its
+**What Leyyo offers.** An internal client sends the correlation id and the context fields marked
+`propagate` in the W3C `baggage` metadata, an external one (a third party) neither; the server reads them back only when it trusts its
 callers: the transport's own setting wins (`isBaggageTrusted`, `GRPC_SERVER_IS_BAGGAGE_TRUSTED`);
 without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default). The trace
 context is read either way.
@@ -295,8 +304,20 @@ GrpcJsServerProvider.create().grpc({ port: 50052, isBaggageTrusted: true }).atta
 - The context crosses services without code in any handler.
 - A public port cannot inject a tenant or flags; only an internal server opts in.
 - gRPC-Web on the HTTP port follows the HTTP server's answer, as its routes do.
+- An external client sends nothing of the call's context, so a vendor never learns the correlation
+  id or the propagated fields; `shouldSendCorrelationId` and `shouldPropagate` turn them on where
+  a third party wants them. The audience is `internal` for a code-first contract, `external`
+  otherwise, as `HttpClient`'s is.
+- A metadata value gRPC cannot carry (CR or LF, a control character, anything past ASCII) is
+  `BadRequestError` (400) with grpc-js and Connect alike, before anything is sent and without the
+  value in the error: grpc-js no longer rejects with a plain error that holds the value, Connect no
+  longer reports an unreachable server or sends the bytes as they are.
 
 **grpc-u29**
+
+**grpc-e167** grpc-t160, grpc-t161, grpc-t164 — an external client sends no correlation id and no `baggage`; the flags still win over the audience
+
+**grpc-e169** grpc-t163, grpc-t166 — a metadata value gRPC cannot carry is `BadRequestError`, nothing sent, the value not in the error
 
 ## gRPC-Web for browsers on the HTTP port
 

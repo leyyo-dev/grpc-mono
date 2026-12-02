@@ -66,8 +66,9 @@ as `x-forwarded-for` never changes it, so `@leyyo/caller-ip` (rate limits by add
 lists, geo) and the trusted gateways of `@leyyo/caller-gateway` read it.
 A call a handler makes to another service is never given a later deadline than the handler's own
 call, and it is cancelled with it; the deadline is fixed when the call is made, so a stream
-iterated later keeps it. A failed call throws the error the service answered when its
-class is known here and fits the gRPC status, else the error of the status; a client or bidi
+iterated later keeps it. A failed call throws the error the service answered when the client is
+`internal`, its class is known here and it fits the gRPC status, else the error of the status (see
+"The audience of a client"); a client or bidi
 stream whose `inputs` throw fails with that error as it is. `close()` of `grpcServer` forgets the
 handlers, so a later `mount` starts anew. `listen()` of `grpcServer` starts the provider once: a
 second call while it starts, or after it listens, gets the same address (the port is never bound
@@ -234,6 +235,48 @@ test('[orders-t1] the .proto of OrderApi is up to date', async () => {
 .target('orders-service:50052').attach()`, then `orders.asContract(OrderApi).getOrder(dto)`, or
   `orders.call('getOrder', dto)`. A stream method gives an `AsyncIterable`.
 
+## The audience of a client
+
+`audience` (`.options({ audience })`) says who the client calls: `internal`, a service of the same
+system, or `external`, a third party. It is `internal` when the client calls a code-first contract
+(`.contract(OrderApi)`, or `.service(...)` with the service of one), `external` otherwise (a
+service generated from a `.proto`, with or without `tls`); an unknown value is the developer error
+`leyyo.grpc.client.invalid-options`. The same option, with the same values and defaults, is on
+`HttpClient` of `@leyyo/http`.
+
+- An `external` client sends none of the call's context: no correlation id and no `baggage`, only
+  the metadata given in code. `shouldSendCorrelationId` and `shouldPropagate` still turn them on
+  or off and win over the audience; `shouldPropagate` follows `shouldSendCorrelationId`, which
+  follows the audience (grpc-t160, grpc-t164). **Behaviour change:** a client of a generated
+  service used to send both to every target unless told not to; give it `audience: 'internal'`
+  when it calls a service of the same system.
+- Only an `internal` client revives the error the server named. An `external` client gets the
+  HTTP error class of the status (`NotFoundError`, `ConflictError`), with the client's own message
+  and params; the remote's message and the error it named go to `sensitive` (grpc-t162,
+  grpc-t165). **Behaviour change:** a client of a generated service used to revive the remote's
+  class, params and message.
+- `UNAUTHENTICATED` and `PERMISSION_DENIED` mean the remote refused this service (its token, its
+  certificate), not the caller of this service; passed on as `UnauthorizedError` or
+  `ForbiddenError` they would make a front end sign its user out. Unless `shouldPassAuthErrors` is
+  on they are `GrpcClientUpstreamError` (502, `status` 401 or 403 in its params, the remote's
+  message in `sensitive`). `shouldPassAuthErrors` is on by default for an `internal` client, whose
+  service judges the caller's own token, and off for an `external` one (grpc-t161, grpc-t162,
+  grpc-t165). **Behaviour change:** a client of a generated service used to pass them on.
+  `GrpcClientUpstreamError` is an answer, not a failure: asking again gives the same one, so do
+  not list it (or its base `BadGatewayError`) in a `retryOn`.
+
+## Metadata values
+
+A metadata value is checked once the metadata is complete (the client's, the call's and the
+context's), before anything is sent: a value of an ASCII key takes printable ASCII and spaces
+only, gRPC's `ASCII-Value` (`-bin` keys, which carry binary, are not set by hand). A value with CR
+or LF, a tab or another control character, or a character past ASCII (`café`, an emoji) is
+`BadRequestError` (400) with every library; the value never goes into the error, only its key,
+the method's path and the target (grpc-t163, grpc-t166). **Behaviour change:** grpc-js used to
+reject the call with a plain `Error` whose message held the value, and Connect failed a value with
+CR or LF as `UNAVAILABLE`, a `GrpcClientNetworkError` (502, "could not reach") with the value in
+`reason`, and sent other control and non-ASCII characters to the server as they were.
+
 ## Slow calls
 
 `durationThreshold: { warnMs, errorMs }` grades every call of a client, as in `@leyyo/http`: on
@@ -370,7 +413,8 @@ Extensions (proto2) are not reflected.
 
 ## Baggage of the callers
 
-The client sends the context fields marked `propagate` in the W3C `baggage` metadata. The server
+An `internal` client sends the context fields marked `propagate` in the W3C `baggage` metadata
+(an `external` one sends none, see "The audience of a client"). The server
 reads them into the call (`propagation.fromInbound` of `@leyyo/core`) only from a trusted caller.
 The transport's own setting wins: `.grpc({ isBaggageTrusted })` or, when the setup leaves it out,
 `GRPC_SERVER_IS_BAGGAGE_TRUSTED` (`GrpcServerConfig`). Without one `PROPAGATION_TRUSTED_KINDS`

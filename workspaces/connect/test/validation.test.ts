@@ -52,7 +52,8 @@ for (const [tech, server, client] of pairs) {
       const checked = GrpcClient.create('checked')
         .service(CheckedService)
         .target(`127.0.0.1:${String(address?.port)}`)
-        .options({ timeoutMs: 5_000 })
+        // A service of the same system: its MessageInvalidError is revived.
+        .options({ timeoutMs: 5_000, audience: 'internal' })
         .attach();
       const ok = await checked.call('place', { sku: 'abc', quantity: 2, email: 'a@b.co' });
       assert.equal(ok.sku, 'abc');

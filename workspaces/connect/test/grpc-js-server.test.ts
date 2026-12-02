@@ -8,5 +8,6 @@ import { GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 grpcSuite(4, {
   server: (options) => GrpcJsServerProvider.create().grpc(options).attach(),
   client: (options) => ConnectClientProvider.create().client(options).attach(),
-  target: (name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach(),
+  target: (name, target, config) =>
+    GrpcClient.create(name).service(SuiteService).target(target).options(config).attach(),
 });

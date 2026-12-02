@@ -12,7 +12,8 @@ import { ConnectServerProvider } from '@leyyo/grpc-connect';
 grpcSuite(5, {
   server: (options) => ConnectServerProvider.create().grpc(options).attach(),
   client: (options) => GrpcJsClientProvider.create().client(options).attach(),
-  target: (name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach(),
+  target: (name, target, config) =>
+    GrpcClient.create(name).service(SuiteService).target(target).options(config).attach(),
 });
 
 /** A Connect server of its own, outside the pool. */

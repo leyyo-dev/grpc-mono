@@ -1,6 +1,7 @@
 // The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
 // loads the Symbol.metadata polyfill the decorators below need and the call scope the calls run in.
 import './guard.ts';
+import './literals.ts';
 
 // The wire: the gRPC status of errors and the messages of handlers' answers.
 export { ERROR_DOMAIN, type GrpcStatusTool, grpcStatus, JSON_KEYS } from './wire/status.ts';
@@ -55,6 +56,8 @@ export { grpcMetrics, type GrpcMetrics } from './metrics.ts';
 export { GrpcClientCanceledError } from './client/errors/grpc-client-canceled.error.ts';
 export { GrpcClientNetworkError } from './client/errors/grpc-client-network.error.ts';
 export { GrpcClientTimeoutError } from './client/errors/grpc-client-timeout.error.ts';
+export { GrpcClientUpstreamError } from './client/errors/grpc-client-upstream.error.ts';
+export { GrpcAudienceItems, type GrpcAudience } from './client/grpc-audience.ts';
 export {
   GrpcClientProvider,
   GrpcClientSetup,

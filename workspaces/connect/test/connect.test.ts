@@ -7,5 +7,6 @@ import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connec
 grpcSuite(3, {
   server: (options) => ConnectServerProvider.create().grpc(options).attach(),
   client: (options) => ConnectClientProvider.create().client(options).attach(),
-  target: (name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach(),
+  target: (name, target, config) =>
+    GrpcClient.create(name).service(SuiteService).target(target).options(config).attach(),
 });

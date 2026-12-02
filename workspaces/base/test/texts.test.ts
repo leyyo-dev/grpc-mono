@@ -4,14 +4,16 @@ import { testMatch } from '@leyyo/core/testing';
 import {
   GrpcClientCanceledError,
   GrpcClientNetworkError,
+  GrpcAudienceItems,
   GrpcClientTimeoutError,
+  GrpcClientUpstreamError,
   IntegerInvalidError,
   MessageInvalidError,
   TimestampInvalidError,
 } from '@leyyo/grpc';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
-// Every exported error class has an en text (the leyyo `txt` rule); the package has no literals.
+// Every exported error class and every value of a literal has an en text (the leyyo `txt` rule).
 const texts = en as Record<string, Record<string, string> | undefined>;
 
 describe('en texts', () => {
@@ -21,6 +23,7 @@ describe('en texts', () => {
       GrpcClientCanceledError,
       GrpcClientNetworkError,
       GrpcClientTimeoutError,
+      GrpcClientUpstreamError,
       IntegerInvalidError,
       MessageInvalidError,
       TimestampInvalidError,
@@ -29,5 +32,7 @@ describe('en texts', () => {
       assert.equal(typeof errors[cls.name], 'string', cls.name);
     }
     testMatch.same(Object.keys(errors).sort(), classes.map((c) => c.name).sort());
+    const audiences = texts['leyyo.grpc.GrpcAudience'] ?? {};
+    testMatch.same(Object.keys(audiences).sort(), [...GrpcAudienceItems].sort());
   });
 });

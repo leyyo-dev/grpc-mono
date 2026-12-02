@@ -1,6 +1,9 @@
 import {
   asl,
+  BadRequestError,
+  ConflictError,
   errorTexts,
+  ForbiddenError,
   healthChecks,
   type HealthBackend,
   languagePolicy,
@@ -8,6 +11,7 @@ import {
   NotImplementedError,
   provider,
   ServiceUnavailableError,
+  UnauthorizedError,
 } from '@leyyo/core';
 import http2 from 'node:http2';
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
@@ -21,12 +25,14 @@ import {
   GrpcClientProvider,
   grpcClients,
   GrpcClientTimeoutError,
+  GrpcClientUpstreamError,
   grpcHealth,
   grpcServer,
   GrpcServerProvider,
   grpcStatus,
   Health,
   HealthCheckResponse_ServingStatus as ServingStatus,
+  type GrpcClientConfig,
   type GrpcClientOptions,
   type GrpcServerOptions,
 } from '@leyyo/grpc';
@@ -56,10 +62,10 @@ export interface GrpcSuiteSetup {
   /** Attaches the client provider with these options. */
   client(options: GrpcClientOptions): GrpcClientProvider;
   /**
-   * Attaches a client of the suite's service:
-   * `(name, target) => GrpcClient.create(name).service(SuiteService).target(target).attach()`.
+   * Attaches a client of the suite's service with these options: `(name, target, config) =>
+   * GrpcClient.create(name).service(SuiteService).target(target).options(config).attach()`.
    */
-  target(name: string, target: string): GrpcClient<typeof SuiteService>;
+  target(name: string, target: string, config: GrpcClientConfig): GrpcClient<typeof SuiteService>;
 }
 
 /**
@@ -95,7 +101,8 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
     grpcServer.mount({ controllers: [SuiteGrpc] });
     const address = await grpcServer.listen();
     target = `127.0.0.1:${String(address?.port)}`;
-    client = setup.target('suite', target);
+    // A service of the same system: it gets the context and its errors are revived.
+    client = setup.target('suite', target, { audience: 'internal' });
     health = GrpcClient.create('health').service(Health).target(target).attach();
   });
 
@@ -195,7 +202,7 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
     });
 
     test(`[grpc-t44] a server that cannot be reached is a network error`, async () => {
-      const dead = setup.target('dead', '127.0.0.1:1');
+      const dead = setup.target('dead', '127.0.0.1:1', {});
       await assert.rejects(dead.call('trace', {}), GrpcClientNetworkError);
     });
 
@@ -475,6 +482,60 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
       } finally {
         listened.mockRestore();
       }
+    });
+
+    test(`[grpc-t164] an external client sends none of the context; the handler sees only its metadata`, async () => {
+      const external = setup.target('suite-external', target, { audience: 'external' });
+      const reply = await asl.run(
+        'test',
+        () => {
+          suiteTenant.set('tenantId', 't-8');
+          return external.call('trace', {}, { metadata: { user: 'ada' } });
+        },
+        { correlationId: 'corr-ext' },
+      );
+      assert.notEqual(reply.correlationId, 'corr-ext');
+      assert.equal(reply.metadata['baggage'], undefined);
+      assert.equal(reply.metadata['suite-tenant'], '');
+      assert.equal(reply.metadata['user'], 'ada');
+    });
+
+    test(`[grpc-t165] a refusal of the remote is a 502 to an external client, passed on by an internal one`, async () => {
+      const external = setup.target('suite-refused', target, { audience: 'external' });
+      for (const orderId of [401n, 403n]) {
+        const refused = await external.call('getOrder', { orderId }).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+        assert.ok(refused instanceof GrpcClientUpstreamError, String(orderId));
+        assert.equal(refused.params['status'], Number(orderId));
+      }
+      await assert.rejects(client.call('getOrder', { orderId: 401n }), UnauthorizedError);
+      await assert.rejects(client.call('getOrder', { orderId: 403n }), ForbiddenError);
+      // An external client gets the class of the status, never the remote's own class.
+      const locked = await external.call('getOrder', { orderId: 13n }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      assert.ok(locked instanceof ConflictError);
+      assert.ok(!(locked instanceof OrderLockedError));
+      assert.equal(locked.params['orderId'], undefined);
+    });
+
+    test(`[grpc-t166] a metadata value gRPC cannot carry is a bad request on every library, never sent`, async () => {
+      for (const value of ['a\r\nx-admin: 1', 'café', '\u0001']) {
+        const failed = await client
+          .call('getOrder', { orderId: 7n }, { metadata: { user: value } })
+          .then(
+            () => undefined,
+            (e: unknown) => e,
+          );
+        assert.ok(failed instanceof BadRequestError, JSON.stringify(value));
+        assert.equal(failed.params['key'], 'user');
+        assert.equal(JSON.stringify(failed.params).includes(value), false);
+      }
+      // The channel still works for the next call.
+      assert.equal((await client.call('getOrder', { orderId: 7n })).id, 7n);
     });
   });
   describe(`the health protocol, grpc.health.v1`, () => {

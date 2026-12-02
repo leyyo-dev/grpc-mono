@@ -1,8 +1,13 @@
 {
+  "leyyo.grpc.GrpcAudience": {
+    "internal": "Internal",
+    "external": "External"
+  },
   "leyyo.grpc.error": {
     "GrpcClientCanceledError": "{{path}} at {{target}} was canceled",
     "GrpcClientNetworkError": "{{path}} could not reach {{target}}",
     "GrpcClientTimeoutError": "{{path}} at {{target}} did not answer within {{timeoutMs}} ms",
+    "GrpcClientUpstreamError": "{{path}} at {{target}} answered an error that is not passed on",
     "IntegerInvalidError": "The field {{field}} of {{messageType}} is not a valid integer",
     "MessageInvalidError": "The request breaks the rules of {{messageType}}",
     "TimestampInvalidError": "The field {{field}} of {{messageType}} is not a valid date"

@@ -9,9 +9,11 @@ import {
   defineAslRules,
   defineEnricher,
   ErrorDef,
+  ForbiddenError,
   languagePolicy,
   type HandlerContext,
   ServiceUnavailableError,
+  UnauthorizedError,
 } from '@leyyo/core';
 
 import type { MessageInitShape } from '@bufbuild/protobuf';
@@ -66,12 +68,21 @@ export const waits: boolean[] = [];
 /** The controller of the suite's service; every provider test serves it. */
 @GrpcController(SuiteService)
 export class SuiteGrpc {
-  /** An order with every kind of field; order 13 is locked. */
+  /**
+   * An order with every kind of field; order 13 is locked, order 401 refuses the caller's token
+   * and order 403 the caller.
+   */
   @GrpcMethod('getOrder')
   @SuiteLanguage()
   getOrder(input: GetOrderRequest, ctx: HandlerContext): MessageInitShape<typeof OrderSchema> {
     if (input.orderId === 13n) {
       throw new OrderLockedError({ orderId: 13, user: 'ada', lines: ['a', 'b'] });
+    }
+    if (input.orderId === 401n) {
+      throw new UnauthorizedError({ orderId: 401 });
+    }
+    if (input.orderId === 403n) {
+      throw new ForbiddenError({ orderId: 403 });
     }
     return {
       id: input.orderId,
