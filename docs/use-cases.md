@@ -102,13 +102,19 @@ extends the contract.
 ```ts
 @GrpcApi('orders.v1.OrderService', { numbers: orderServiceNumbers })
 export class OrderApi {
-  @Rpc() @Input(OrderIdDto) @Output(OrderDto)
+  @Rpc()
+  @Input(OrderIdDto)
+  @Output(OrderDto)
   getOrder(input: OrderIdDto): Promise<OrderDto> { return rpcContract(input); }
 
-  @Rpc({ stream: 'server' }) @Input(WatchDto) @Output(OrderDto)
+  @Rpc({ stream: 'server' })
+  @Input(WatchDto)
+  @Output(OrderDto)
   watchOrders(input: WatchDto): AsyncIterable<OrderDto> { return rpcContract(input); }
 
-  @Rpc({ stream: 'client' }) @Input(OrderLineDto) @Output(ImportResultDto)
+  @Rpc({ stream: 'client' })
+  @Input(OrderLineDto)
+  @Output(ImportResultDto)
   importLines(lines: AsyncIterable<OrderLineDto>): Promise<ImportResultDto> { return rpcContract(lines); }
 }
 

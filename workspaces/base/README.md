@@ -137,13 +137,19 @@ document of an HTTP contract. The contract lives in the service's `{name}-contra
 ```ts
 @GrpcApi('orders.v1.OrderService', { numbers: orderServiceNumbers })
 export class OrderApi {
-  @Rpc() @Input(OrderIdDto) @Output(OrderDto)
+  @Rpc()
+  @Input(OrderIdDto)
+  @Output(OrderDto)
   getOrder(input: OrderIdDto): Promise<OrderDto> { return rpcContract(input); }
 
-  @Rpc({ stream: 'server' }) @Input(OrderIdDto) @Output(LineDto)
+  @Rpc({ stream: 'server' })
+  @Input(OrderIdDto)
+  @Output(LineDto)
   watchLines(input: OrderIdDto): AsyncIterable<LineDto> { return rpcContract(input); }
 
-  @Rpc({ stream: 'client' }) @Input(LineDto) @Output(TotalDto)
+  @Rpc({ stream: 'client' })
+  @Input(LineDto)
+  @Output(TotalDto)
   sumLines(inputs: AsyncIterable<LineDto>): Promise<TotalDto> { return rpcContract(inputs); }
 }
 
