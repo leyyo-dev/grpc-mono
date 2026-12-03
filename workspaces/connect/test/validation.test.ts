@@ -1,4 +1,5 @@
 import { afterEach, describe, test } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 import { strict as assert } from 'node:assert';
 import { BadRequestError, provider, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -8,9 +9,10 @@ import {
   GrpcController,
   GrpcMethod,
   grpcServer,
+  grpcValidation,
   type GrpcServerProvider,
 } from '@leyyo/grpc';
-import { CheckedService } from '@leyyo/grpc/testing';
+import { CheckedService, SuiteService } from '@leyyo/grpc/testing';
 import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
@@ -73,3 +75,17 @@ for (const [tech, server, client] of pairs) {
     });
   });
 }
+
+describe('a message without rules', () => {
+  test('[grpc-t176] always passes, whatever its values', async () => {
+    const input = SuiteService.method.getOrder.input;
+    await grpcValidation.check(input, create(input, {}));
+    await grpcValidation.check(input, create(input, { orderId: -1n }));
+    // The same check refuses a message with rules.
+    const checked = CheckedService.method.place.input;
+    await assert.rejects(
+      grpcValidation.check(checked, create(checked, { sku: 'x' })),
+      BadRequestError,
+    );
+  });
+});
