@@ -35,7 +35,9 @@ function isRefused(port: number): Promise<boolean> {
 describe('the gRPC server', () => {
   test('[grpc-t174] a host on the global container serves every controller the process imported', async () => {
     attach();
-    await new GrpcServerHost().start();
+    const host = new GrpcServerHost();
+    host.start();
+    await host.listen();
     assert.ok(grpcServer.paths.includes(`/${SuiteService.typeName}/GetOrder`));
   });
 

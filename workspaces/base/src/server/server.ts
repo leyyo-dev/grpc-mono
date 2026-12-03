@@ -22,6 +22,7 @@ import {
   logger,
   OnDrain,
   OnReady,
+  OnServe,
   propagation,
   provider,
   registry,
@@ -893,8 +894,9 @@ testResets.register('leyyo.grpc.server', async () => {
 });
 
 /**
- * Puts the gRPC server into the lifecycle: the controllers are mounted and the server listens
- * when the application gets ready; it stops taking calls when the application drains. The health
+ * Puts the gRPC server into the lifecycle: the controllers are mounted when the application gets
+ * ready, and the server listens once every check of the start passed (`@OnServe`), so a start that
+ * fails never opens the port; it stops taking calls when the application drains. The health
  * service answers from `healthChecks` of `@leyyo/core` and `grpcMetrics` measures the calls
  * through `metricFactory`; both report once the application plugs in its infra package.
  */
@@ -902,11 +904,16 @@ testResets.register('leyyo.grpc.server', async () => {
 export class GrpcServerHost {
   /**
    * Mounts the controllers of the application this host runs in (those of its container, not every
-   * controller of the process) and starts listening.
+   * controller of the process), so the checks of the start see them.
    */
   @OnReady()
-  async start(): Promise<void> {
+  start(): void {
     grpcServer.mount({ container: containerOf(this) });
+  }
+
+  /** Starts listening, once every check of the start passed. */
+  @OnServe()
+  async listen(): Promise<void> {
     await grpcServer.listen();
   }
 

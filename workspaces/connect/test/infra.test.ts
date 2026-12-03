@@ -43,7 +43,9 @@ async function start(
   config.load({ sources: [testTool.source()] });
   server({ port: 0, host: '127.0.0.1', drainTimeoutMs: 1_000, ...options });
   ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
-  await new GrpcServerHost().start();
+  const host = new GrpcServerHost();
+  host.start();
+  await host.listen();
   const target = `127.0.0.1:${String(grpcServer.address?.port)}`;
   return {
     suite: GrpcClient.create('suite').service(SuiteService).target(target).attach(),
