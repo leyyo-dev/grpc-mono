@@ -152,7 +152,8 @@ function lastMetadata(): Readonly<Record<string, string>> {
 
 /** The id of a ping. */
 class PingDto {
-  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.Integer')
+  id!: number;
 }
 
 /** A code-first contract: a service of the same system. */
