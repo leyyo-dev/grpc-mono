@@ -171,10 +171,12 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 
   @GrpcApi('depot.v1.ParcelService', { numbers: parcelServiceNumbers })
   export class ParcelApi {
-    @Rpc() getParcel(input: ParcelId): Promise<Parcel> {
+    @Rpc()
+    getParcel(input: ParcelId): Promise<Parcel> {
       return rpcContract(input);
     }
-    @Rpc({ stream: 'server' }) watchParcels(input: ParcelId): AsyncIterable<Parcel> {
+    @Rpc({ stream: 'server' })
+    watchParcels(input: ParcelId): AsyncIterable<Parcel> {
       return rpcContract(input);
     }
   }
@@ -188,10 +190,12 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
   ```ts
   @GrpcApi('depot.v1.TallyService', { numbers: tallyServiceNumbers })
   export class TallyApi {
-    @Rpc({ stream: 'client' }) count(parcels: AsyncIterable<Parcel>): Promise<ParcelId> {
+    @Rpc({ stream: 'client' })
+    count(parcels: AsyncIterable<Parcel>): Promise<ParcelId> {
       return rpcContract(parcels);
     }
-    @Rpc({ stream: 'bidi' }) relabel(parcels: AsyncIterable<Parcel>): AsyncIterable<Parcel> {
+    @Rpc({ stream: 'bidi' })
+    relabel(parcels: AsyncIterable<Parcel>): AsyncIterable<Parcel> {
       return rpcContract(parcels);
     }
   }
