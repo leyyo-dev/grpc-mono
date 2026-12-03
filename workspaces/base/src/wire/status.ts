@@ -1,4 +1,4 @@
-import { type ErrorParams, HIDDEN_ERROR_NAME, type PublicError } from '@leyyo/core';
+import { type ErrorParams, HIDDEN_ERROR_NAMES, type PublicError } from '@leyyo/core';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { AnySchema } from '@bufbuild/protobuf/wkt';
 import {
@@ -153,7 +153,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
 
   failureOf(error: PublicError, status: number, locale?: string): GrpcFailure {
     const errors = [error, ...(error.items ?? [])];
-    const isLocalized = locale !== undefined && error.name !== HIDDEN_ERROR_NAME;
+    const isLocalized = locale !== undefined && !HIDDEN_ERROR_NAMES.has(error.name);
     return {
       code: this.codeOf(status),
       message: error.message,
