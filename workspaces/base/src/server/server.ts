@@ -9,6 +9,7 @@ import {
   errorTexts,
   type CallRequest,
   callEndpointTool,
+  closing,
   compileHandler,
   type CompileOptions,
   container as globalContainer,
@@ -18,19 +19,23 @@ import {
   defineHost,
   type DeveloperError,
   type HandlerPlan,
+  type HookCall,
   Injectable,
   logger,
   OnDrain,
   OnReady,
   OnServe,
+  OnShutdown,
   propagation,
   provider,
   registry,
+  ServiceUnavailableError,
   setupError,
   stereotypes,
   toErrorResult,
   token,
   testResets,
+  timeLimits,
 } from '@leyyo/core';
 import { isIP } from 'node:net';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
@@ -474,11 +479,10 @@ export interface GrpcServer {
    */
   listen(): Promise<GrpcAddress | undefined>;
   /**
-   * Stops taking calls and waits for the running ones, then forgets the handlers and the routes,
-   * so a `mount` after it starts anew (no `leyyo.grpc.duplicate-method`, no route of the last run
-   * left to `@leyyo/grpc-web`).
+   * Stops taking calls and waits for the running ones within the caller's budget, then forgets the
+   * handlers and routes. If a pending listen outlasts its share, cleanup also closes a late bind.
    */
-  close(): Promise<void>;
+  close(timeoutMs?: number): Promise<void>;
   /** Forgets the handlers. Only for tests. */
   $testReset(): void;
 }
@@ -492,6 +496,7 @@ class GrpcServerImpl implements GrpcServer {
   private _listening: Promise<GrpcAddress> | undefined;
   // Aborted when the server starts to close: the health service answers NOT_SERVING from then on.
   private _closing = new AbortController();
+  private _providerCloses = new WeakMap<GrpcServerProvider, Promise<void>>();
 
   get paths(): readonly string[] {
     return [...this._served.keys()];
@@ -524,6 +529,9 @@ class GrpcServerImpl implements GrpcServer {
         );
       }
       return undefined;
+    }
+    if (this._providerCloses.has(server)) {
+      throw new ServiceUnavailableError({ provider: server.label });
     }
     const compile = { ...options, joinScope: true };
     const services = new Map<string, { service: DescService; methods: DescMethod[] }>();
@@ -645,13 +653,18 @@ class GrpcServerImpl implements GrpcServer {
     if (server === undefined) {
       return Promise.resolve(undefined);
     }
+    if (this._providerCloses.has(server)) {
+      return Promise.reject(new ServiceUnavailableError({ provider: server.label }));
+    }
     if (this._listening !== undefined) {
       return this._listening;
     }
     const listening = server.listen().then(
       (address) => {
-        this._address = address;
-        log.info('grpc server listening', { ...address });
+        if (this._listening === listening) {
+          this._address = address;
+          log.info('grpc server listening', { ...address });
+        }
         return address;
       },
       (e: unknown) => {
@@ -665,23 +678,70 @@ class GrpcServerImpl implements GrpcServer {
     return listening;
   }
 
-  async close(): Promise<void> {
-    this._closing.abort();
-    // A start still under way is waited for first, so the server it opens is closed too.
-    const listening = this._listening;
-    this._listening = undefined;
-    await listening?.catch(() => undefined);
-    await this._provider?.close();
-    this._provider = undefined;
-    this._address = undefined;
-    // A server mounted again after a close starts from its controllers, never from the handlers
-    // of the last run.
-    this._served = new Map();
-    this._routes = [];
+  async close(timeoutMs?: number): Promise<void> {
+    const closingMount = this._closing;
+    closingMount.abort();
+    const server = this._provider;
+    if (server === undefined) {
+      return;
+    }
+    const explicit = timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : undefined;
+    const budget = explicit === undefined ? server.drainTimeoutMs + 1000 : Math.max(0, explicit);
+    let pending = this._providerCloses.get(server);
+    if (pending === undefined) {
+      const listening = this._listening;
+      this._listening = undefined;
+      const providerCloses = this._providerCloses;
+      pending = this._closeProvider(server, listening, budget, explicit).finally(() => {
+        providerCloses.delete(server);
+      });
+      providerCloses.set(server, pending);
+    }
+    try {
+      if (await timeLimits.outlasts(pending, budget)) {
+        log.warn('grpc server close did not finish in time', {
+          provider: server.label,
+          timeoutMs: budget,
+        });
+        void pending.catch((e: unknown) => {
+          log.warn('grpc server close failed after its deadline', e, { provider: server.label });
+        });
+        return;
+      }
+      await pending;
+    } finally {
+      if (this._provider === server && this._closing === closingMount) {
+        this._provider = undefined;
+        this._address = undefined;
+        this._served = new Map();
+        this._routes = [];
+      }
+    }
+  }
+
+  private async _closeProvider(
+    server: GrpcServerProvider,
+    listening: Promise<GrpcAddress> | undefined,
+    budget: number,
+    explicit: number | undefined,
+  ): Promise<void> {
+    const started = performance.now();
+    const isLate = listening !== undefined && (await timeLimits.outlasts(listening, budget / 2));
+    if (isLate) {
+      const about = { provider: server.label };
+      const forceClose = (): Promise<void> => closing.quietly(() => server.close(0), about);
+      const lateClose = listening.then(forceClose, () => undefined);
+      await Promise.all([forceClose(), lateClose]);
+      return;
+    }
+    const remaining = Math.max(0, budget - (performance.now() - started));
+    const drain = remaining - Math.min(1000, remaining / 10);
+    await server.close(explicit === undefined ? undefined : drain);
   }
 
   $testReset(): void {
     this._closing = new AbortController();
+    this._providerCloses = new WeakMap();
     this._provider = undefined;
     this._listening = undefined;
     this._served = new Map();
@@ -895,20 +955,22 @@ testResets.register('leyyo.grpc.server', async () => {
 
 /**
  * Puts the gRPC server into the lifecycle: the controllers are mounted when the application gets
- * ready, and the server listens once every check of the start passed (`@OnServe`), so a start that
- * fails never opens the port; it stops taking calls when the application drains. The health
+ * ready, and the server listens once every check of the start passed (`@OnServe`). It closes when
+ * startup rolls back or the application drains. The health
  * service answers from `healthChecks` of `@leyyo/core` and `grpcMetrics` measures the calls
  * through `metricFactory`; both report once the application plugs in its infra package.
  */
 @Injectable()
 export class GrpcServerHost {
+  private _needsClose = false;
+
   /**
    * Mounts the controllers of the application this host runs in (those of its container, not every
    * controller of the process), so the checks of the start see them.
    */
   @OnReady()
   start(): void {
-    grpcServer.mount({ container: containerOf(this) });
+    this._needsClose = grpcServer.mount({ container: containerOf(this) }) !== undefined;
   }
 
   /** Starts listening, once every check of the start passed. */
@@ -919,7 +981,17 @@ export class GrpcServerHost {
 
   /** Waits for the running calls and closes the server. */
   @OnDrain()
-  async stop(): Promise<void> {
-    await grpcServer.close();
+  async stop(call?: HookCall): Promise<void> {
+    if (!this._needsClose) {
+      return;
+    }
+    this._needsClose = false;
+    await grpcServer.close(call?.timeoutMs);
+  }
+
+  /** Releases a mounted server when startup rolls back and the drain stage is skipped. */
+  @OnShutdown()
+  async rollback(call: HookCall): Promise<void> {
+    await this.stop(call);
   }
 }

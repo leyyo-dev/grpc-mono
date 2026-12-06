@@ -169,12 +169,15 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
   }
 
   /** Waits for the running calls, at most `drainTimeoutMs`, then cuts the rest. */
-  close(): Promise<void> {
+  close(timeoutMs = this.drainTimeoutMs): Promise<void> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.native.forceShutdown();
-        resolve();
-      }, this.drainTimeoutMs);
+      const timer = setTimeout(
+        () => {
+          this.native.forceShutdown();
+          resolve();
+        },
+        Math.min(this.drainTimeoutMs, timeoutMs),
+      );
       this.native.tryShutdown(() => {
         clearTimeout(timer);
         resolve();

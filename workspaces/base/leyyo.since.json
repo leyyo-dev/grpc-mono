@@ -1,0 +1,15 @@
+{
+  "leyyo.grpc.GrpcAudience": "2.0.0",
+  "leyyo.grpc.GrpcAudience#external": "2.0.0",
+  "leyyo.grpc.GrpcAudience#internal": "2.0.0",
+  "leyyo.grpc.GrpcClientCanceledError": "2.0.0",
+  "leyyo.grpc.GrpcClientNetworkError": "2.0.0",
+  "leyyo.grpc.GrpcClientTimeoutError": "2.0.0",
+  "leyyo.grpc.GrpcClientUpstreamError": "2.0.0",
+  "leyyo.grpc.GrpcServerConfig": "2.0.0",
+  "leyyo.grpc.GrpcServerConfig.isBaggageTrusted": "2.0.0",
+  "leyyo.grpc.GrpcServerConfig.shouldCloseUnsecuredHandlers": "2.0.0",
+  "leyyo.grpc.IntegerInvalidError": "2.0.0",
+  "leyyo.grpc.MessageInvalidError": "2.0.0",
+  "leyyo.grpc.TimestampInvalidError": "2.0.0"
+}

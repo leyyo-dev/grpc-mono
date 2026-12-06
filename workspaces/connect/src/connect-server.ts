@@ -167,13 +167,16 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   }
 
   /** Waits for the running calls, at most `drainTimeoutMs`, then cuts the rest. */
-  close(): Promise<void> {
+  close(timeoutMs = this.drainTimeoutMs): Promise<void> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        for (const session of this._sessions) {
-          session.destroy();
-        }
-      }, this.drainTimeoutMs);
+      const timer = setTimeout(
+        () => {
+          for (const session of this._sessions) {
+            session.destroy();
+          }
+        },
+        Math.min(this.drainTimeoutMs, timeoutMs),
+      );
       this.native.close(() => {
         clearTimeout(timer);
         resolve();

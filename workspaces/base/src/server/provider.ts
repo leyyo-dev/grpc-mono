@@ -205,8 +205,8 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   /** Starts listening; the services are added by then. */
   abstract listen(): Promise<GrpcAddress>;
 
-  /** Stops taking calls and waits for the running ones, at most `drainTimeoutMs`. */
-  abstract close(): Promise<void>;
+  /** Stops taking calls and drains running calls within `drainTimeoutMs` or the caller's smaller budget. */
+  abstract close(timeoutMs?: number): Promise<void>;
 }
 
 provider.defineArea<GrpcServerProvider>({ area: 'grpc-server', base: GrpcServerProvider });
