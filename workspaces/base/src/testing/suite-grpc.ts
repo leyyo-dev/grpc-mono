@@ -38,7 +38,7 @@ import { grpcTimer } from '../wire/grpc-timer.ts';
 
 /** A propagated context field, as a service declares one. */
 export const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
-  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
 /** The error of a locked order, thrown by `getOrder` for order 13. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.48 (2026-12-11)
+
+grpc: bounded propagated fields in tests
+
 ## 2.0.47 (2026-12-07)
 
 Close the gRPC listener when a later start step fails; bound close while a listen is pending
