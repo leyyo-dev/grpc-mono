@@ -139,6 +139,7 @@ function positive(option: string, value: number | undefined, min = 1): number | 
  * The gRPC library the application serves its calls with (grpc-js, Connect), one per process, on
  * a port of its own (gRPC needs HTTP/2). The controllers, the contexts and the errors are Leyyo's;
  * the provider only takes calls in and writes their answers.
+ * @see RFC 9113
  */
 export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   readonly area = 'grpc-server';

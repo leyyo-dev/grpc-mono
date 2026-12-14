@@ -33,6 +33,7 @@ const DEFAULT_MAX_BYTES = 4_194_304;
  *   without either, `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides for the `http` kind
  *   (none by default). The gRPC server's own setting and the `grpc` kind do not count here. The
  *   trace context is read either way.
+ * @see gRPC-Web
  */
 export interface GrpcWeb {
   /** The full path of the route: `/orders-api/grpc-web/:service/:method`; once mounted. */

@@ -58,6 +58,8 @@ const OWNED = ['readMaxBytes', 'writeMaxBytes'] as const;
  * `ConnectServerProvider.create().connect({ grpcWeb: false }).grpc({ port: 50052 }).attach()`. It
  * speaks gRPC, and gRPC-Web and the Connect protocol unless they are turned off. `native` is the
  * HTTP/2 server.
+ * @see RFC 9113
+ * @see gRPC-Web
  */
 export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
   readonly native: Http2Server | Http2SecureServer;

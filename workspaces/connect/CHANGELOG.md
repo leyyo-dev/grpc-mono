@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-14)
+
+Name the external standards the code follows with @see tags (common-155)
+
 ## 2.0.34 (2026-12-07)
 
 Close the gRPC listener when a later start step fails; bound close while a listen is pending
