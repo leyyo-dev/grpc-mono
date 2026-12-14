@@ -37,6 +37,12 @@ English, JSDoc on every export, `.ts` extensions in relative imports, `import ty
 strictness, no `any`, standard TC39 decorators, `@leyyo/core` imported first. FQNs come from each
 package's `src/namespace.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `leyyo g fqn leyyo.grpc -w base`.
 
+A lazy controller (`grpcServer.lazy(entry, { service, methods })`, common-1665) is declared
+through `lazyHost` of `@leyyo/core` (`handler/lazy-host.ts`), as `wsServer.lazy` of
+leyyo/websocket-mono is: its methods are routed at start from the declaration, and its class is
+compiled on the first call by the same `_compileController` as an eager one. Its schema comes from
+`service`, never from a `@Lazy()` record, which cannot carry it (`docs/design.md`, "Decided").
+
 ## Tests
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id

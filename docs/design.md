@@ -153,6 +153,12 @@ export class OrderGrpc {
   `deadline`, `signal` (aborted when the client cancels or the deadline passes). It is kept in the
   handler context with `ctx.setLocal` (`ctx.6.2`), never in the async local storage; handlers read
   it with `ctx.get(GRPC_CALL)` from their second parameter.
+- Lazy controllers (common-1665): `grpcServer.lazy(entry, { service, methods? })` declares a
+  controller by the FQN of its class, loaded through `lazyHost` of `@leyyo/core` on its first
+  call. The declared methods are routed at start as `LazyServed` (method, FQN, the host); the
+  first call loads the class, compiles it as an eager controller (`_compileController`) and checks
+  that it serves exactly the declared paths. The service's schema is given at start, never read
+  from a record: see "Decided".
 
 ## Clients
 
@@ -254,6 +260,19 @@ a Connect server with the grpc-js client), so the wire is proved between them. T
 service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
 
 ## Decided
+
+- A lazy gRPC controller takes its schema at start from `grpcServer.lazy(entry, { service })`, not
+  from a `@Lazy()` record (common-1665, 2026-12-14). The provider must hand the whole service to
+  grpc-js or Connect before it listens: the method kinds, the message schemas it decodes and
+  encodes, the file descriptors of reflection; a call to a path it was not given never reaches
+  the server. A record is JSON that `leyyo gen` reads from literals, and `@GrpcController(...)`
+  takes an identifier (the generated `GenService`, or a contract whose messages are built from
+  its DTO classes), so the record could carry at most the method names and flags, never the
+  schema. Serving a path before its schema is known would need raw-byte routes in both providers
+  and a fallback for unknown paths; the schema module is cheap to import (it holds no handler), so
+  the application imports it and the class stays lazy. `LAZY_KINDS` of leyyo/cli-mono has no
+  `GrpcController` entry: with one, `leyyo gen` would ask for literal `@GrpcController` options,
+  which cannot be written.
 
 - The `.proto` files of a service live in its `{name}-contracts`, published with the package, with
   `buf lint` and `buf breaking` in its `npm run check`; no schema registry of Leyyo (2026-11-11,

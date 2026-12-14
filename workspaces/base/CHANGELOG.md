@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.50 (2026-12-14)
+
+Add lazy gRPC controllers declared with their service: grpcServer.lazy (common-1665)
+
 ## 2.0.49 (2026-12-14)
 
 Name the external standards the code follows with @see tags (common-155)

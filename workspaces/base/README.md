@@ -339,6 +339,46 @@ answer, an `AsyncIterable` of them, or nothing) goes to the stream of answers, i
 of one request ends the call. On another kind of method it is the developer error
 `leyyo.grpc.each-not-bidi`.
 
+## Lazy controllers
+
+A controller whose class (and what it imports: a reporting engine, a large client library) need
+not be in memory on every pod until one of its methods is called is declared by the FQN of its
+class with `grpcServer.lazy(entry, options)` and found through a unit of `@leyyo/core`:
+
+```ts
+import { ReportService } from './gen/reports_pb.ts'; // the schema only, no handler
+
+defineUnit('velo.reports.ReportsUnit', {
+  entries: { 'velo.reports.ReportGrpc': () => import('./report.grpc.ts') },
+});
+grpcServer.lazy('velo.reports.ReportGrpc', { service: ReportService, methods: ['getReport'] });
+```
+
+- **The schema at start.** The provider needs the service's schema to serve it (the method kinds,
+  the messages it decodes and encodes, reflection), so `service` is the generated service or a
+  code-first contract, imported at start; its module holds no handler. `methods` names the methods
+  the class serves (lowerCamelCase, as `@GrpcMethod` takes them), every method of the service when
+  left out (`GrpcLazyOptions`). `entry` is the FQN or its `lazyEntry` handle.
+- **Declaring.** `grpcServer.lazy` is called where the units are defined, before the application
+  starts; once the server was mounted it throws `leyyo.grpc.lazy-after-start`. A second
+  declaration of the FQN is `leyyo.grpc.duplicate-controller`, an empty `methods`
+  `leyyo.grpc.no-methods`. The mount fails for an FQN no unit lists
+  (`leyyo.grpc.lazy-without-unit`), a `service` that is neither a generated service nor a contract
+  (`leyyo.grpc.invalid-service`), a method the service lacks (`leyyo.grpc.unknown-method`) and a
+  method another controller serves (`leyyo.grpc.duplicate-method`) (grpc-t184, grpc-t185).
+- **Loading.** The declared methods are routed from the start; the class is imported and its
+  handlers compiled on the first call, into the container of the mount. Calls during the load
+  share it, the load is logged at `info` (`lazy grpc controller loaded`, with `loadMs`), and a
+  class imported before the start by other code stays lazy (grpc-t180, grpc-t181). A load that
+  fails (`leyyo.grpc.lazy-load-failed`), a class that is no `@GrpcController`
+  (`leyyo.grpc.lazy-not-a-controller`) or one that serves other methods than the declared ones
+  (`leyyo.grpc.lazy-methods-mismatch`) fails the call with `INTERNAL`, logged as
+  `a lazy grpc controller could not be loaded`; the next call loads again (grpc-t182, grpc-t183).
+- **`@Lazy()`.** `@Lazy() @GrpcController(...)` has no record: the schema a record would have to
+  carry is the generated service or the contract, which `leyyo gen` cannot write as JSON, so such
+  a class loads at start and runs as an eager one (`leyyo.core.lazy.loaded.at.start`). Declare it
+  with `grpcServer.lazy` instead.
+
 ## In tests
 
 `@leyyo/grpc/testing` holds what the tests of a provider serve and check, without Vitest:

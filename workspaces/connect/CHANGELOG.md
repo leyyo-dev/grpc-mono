@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-14)
+
+Add lazy gRPC controllers declared with their service: grpcServer.lazy (common-1665)
+
 ## 2.0.36 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

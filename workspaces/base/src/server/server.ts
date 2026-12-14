@@ -17,11 +17,16 @@ import {
   correlation,
   defineEndpoint,
   defineHost,
-  type DeveloperError,
+  DeveloperError,
   type HandlerPlan,
   type HookCall,
   Injectable,
+  lazyFqnOf,
+  lazyHost,
+  type LazyEntryLike,
+  type LazyHost,
   logger,
+  nameOf,
   OnDrain,
   OnReady,
   OnServe,
@@ -231,6 +236,47 @@ interface Served {
    */
   readonly closed: DeveloperError | undefined;
 }
+
+/** Options of `grpcServer.lazy`, read at start without importing the controller's class. */
+export interface GrpcLazyOptions {
+  /**
+   * The service the controller serves, as its `@GrpcController` takes it: the generated service
+   * (`OrderService` of the `*_pb.ts` file) or a code-first contract (a class with `@GrpcApi`). It
+   * is imported at start, since the provider needs its schema to serve it; its module holds no
+   * handler, so the controller's class and what it imports stay unloaded.
+   */
+  readonly service: DescService | AnyClass;
+  /**
+   * The methods the controller serves, by their names in the generated service (lowerCamelCase,
+   * as `@GrpcMethod` takes them); every method of the service when left out.
+   */
+  readonly methods?: readonly string[];
+}
+
+/**
+ * A lazy controller, its class loaded on the first call of one of its methods: declared with
+ * `grpcServer.lazy`.
+ */
+interface LazyController {
+  readonly options: GrpcLazyOptions;
+  readonly host: LazyHost<ReadonlyMap<string, Served>>;
+  /** The paths it serves, from `options` at the mount; its class must serve exactly them. */
+  paths: readonly string[];
+  /** The compile options and the provider's tech of the mount, used when the class loads. */
+  compile: CompileOptions;
+  tech: string;
+}
+
+/** A method of a lazy controller, routed at start; its handler is compiled when its class loads. */
+interface LazyServed {
+  readonly method: DescMethod;
+  /** The FQN of the lazy controller. */
+  readonly target: string;
+  readonly lazy: LazyController;
+}
+
+/** A served method: compiled, or of a lazy controller not loaded yet. */
+type Mounted = Served | LazyServed;
 
 /**
  * The items of a stream, each made another way as it comes.
@@ -466,12 +512,29 @@ export interface GrpcServer {
    * of `container`, the global one by default) and hands their services to the attached
    * `grpc-server` provider. The lifecycle does it when the application gets ready, with the
    * container of the application, so an application with its own `classes` mounts only its own.
+   * Its lazy controllers (`lazy`) are routed from their declarations, importing nothing, and load
+   * into that container when their first call comes.
    * @throws {DeveloperError} `leyyo.grpc.no-server`, `leyyo.grpc.unknown-method`,
-   * `leyyo.grpc.duplicate-method`, and the errors of `compileHandler`.
+   * `leyyo.grpc.duplicate-method`, and the errors of `compileHandler`; for a lazy controller
+   * `leyyo.grpc.invalid-service`, `leyyo.grpc.no-methods` and `leyyo.grpc.lazy-without-unit`.
    */
   mount(
     options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
   ): GrpcServerProvider | undefined;
+  /**
+   * Declares a lazy controller: a controller known by the FQN of its class (or its `lazyEntry`
+   * handle), the entry of a unit that imports its file. Its service is served from the start, from
+   * `options.service`; the class is imported, and its handlers compiled, on the first call of one
+   * of its methods. Calls during the load share it; a failed load fails the call with `INTERNAL`
+   * and the next call loads again.
+   * ```ts
+   * grpcServer.lazy('velo.reports.ReportGrpc', { service: ReportService });
+   * ```
+   * @throws {DeveloperError} `leyyo.grpc.invalid-controller` for a malformed FQN,
+   * `leyyo.grpc.no-methods` for an empty `methods`, `leyyo.grpc.duplicate-controller` for an FQN
+   * declared twice, and `leyyo.grpc.lazy-after-start` once the server was mounted.
+   */
+  lazy(entry: LazyEntryLike, options: GrpcLazyOptions): void;
   /**
    * Starts listening, once mounted; `undefined` without a provider. The provider listens once: a
    * second call while it starts, or after it listens, gets the same start; a failed start is
@@ -489,7 +552,11 @@ export interface GrpcServer {
 
 class GrpcServerImpl implements GrpcServer {
   private _provider: GrpcServerProvider | undefined;
-  private _served = new Map<string, Served>();
+  private _served = new Map<string, Mounted>();
+  /** The lazy controllers declared (`lazy`), by FQN; mounted with the others. */
+  private _lazy = new Map<string, LazyController>();
+  /** Whether `mount` ran; a lazy controller declared later would never be called. */
+  private _isMounted = false;
   private _routes: GrpcServiceRoute[] = [];
   private _address: GrpcAddress | undefined;
   /** The start of the provider, while it runs or once it listens; see `listen`. */
@@ -510,19 +577,54 @@ class GrpcServerImpl implements GrpcServer {
     return this._address;
   }
 
+  lazy(entry: LazyEntryLike, options: GrpcLazyOptions): void {
+    const host = this._lazyHost(entry);
+    const fqn = host.fqn;
+    if (options.methods?.length === 0) {
+      throw this._noMethods(fqn);
+    }
+    if (this._isMounted) {
+      throw new DeveloperError(
+        'leyyo.grpc.lazy-after-start',
+        `The lazy controller ${fqn} is declared after the gRPC server was mounted`,
+        {
+          controller: fqn,
+          hint: 'The services are handed to the provider when the server mounts; a lazy controller declared later would never be called.',
+          fix: `Call grpcServer.lazy('${fqn}', { service }) where the units are defined, before the application starts.`,
+        },
+      );
+    }
+    if (this._lazy.has(fqn)) {
+      throw new DeveloperError(
+        'leyyo.grpc.duplicate-controller',
+        `The lazy controller ${fqn} is declared twice`,
+        {
+          controller: fqn,
+          hint: 'A lazy controller is known by its FQN and its methods are routed once, so it is declared once.',
+          fix: `Declare ${fqn} once with grpcServer.lazy('${fqn}', { service }).`,
+        },
+      );
+    }
+    this._lazy.set(fqn, { options, host, paths: [], compile: {}, tech: '' });
+  }
+
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): GrpcServerProvider | undefined {
-    const controllers =
+    this._isMounted = true;
+    const given =
       options.controllers ?? (options.container ?? globalContainer).classesBy(controllerDef);
+    // A lazy controller's class imported before the start (by other code) stays lazy: it is
+    // compiled when its first call comes, as declared.
+    const controllers = given.filter((cls) => !this._lazy.has(nameOf(cls)));
     const server = provider.find(GrpcServerProvider);
     if (server === undefined) {
-      if (controllers.length > 0) {
+      if (controllers.length > 0 || this._lazy.size > 0) {
         throw setupError(
           'leyyo.grpc.no-server',
           'There are gRPC controllers but no gRPC server; attach one, e.g. GrpcJsServerProvider.create().attach()',
           {
-            controllers: controllers.map((c) => c.name),
+            controllers: [...controllers.map((c) => c.name), ...this._lazy.keys()],
             hint: 'Controllers are served by the provider of the grpc-server area (grpc-js or Connect); without one nothing listens.',
             fix: 'Install a provider package and set it up once at the start of the application:\nGrpcJsServerProvider.create().grpc({ port: 50052 }).attach(); (@leyyo/grpc-grpcjs)\nConnectServerProvider.create().grpc({ port: 50052 }).attach(); (@leyyo/grpc-connect)',
           },
@@ -535,80 +637,41 @@ class GrpcServerImpl implements GrpcServer {
     }
     const compile = { ...options, joinScope: true };
     const services = new Map<string, { service: DescService; methods: DescMethod[] }>();
+    const add = (path: string, mounted: Mounted): void => {
+      const other = this._served.get(path);
+      if (other !== undefined) {
+        throw setupError(
+          'leyyo.grpc.duplicate-method',
+          `The method ${path} is served by both ${other.target} and ${mounted.target}`,
+          {
+            path,
+            targets: [other.target, mounted.target],
+            hint: 'Each gRPC method is served by exactly one handler; with two the server could not pick one.',
+            fix: `Keep @GrpcMethod for ${path} on one of ${other.target} and ${mounted.target}; remove it from the other, or point it at another method of the service.`,
+          },
+        );
+      }
+      this._served.set(path, mounted);
+      const service = mounted.method.parent;
+      const found = services.get(service.typeName) ?? { service, methods: [] };
+      found.methods.push(mounted.method);
+      services.set(service.typeName, found);
+    };
     for (const cls of controllers) {
-      const [host] = registry.decoratorsOf(cls, { def: controllerDef });
-      const given = host?.options as DescService | AnyClass;
-      const view = typeof given === 'function' ? grpcContract.viewOf(given) : undefined;
-      const service = view?.service ?? (given as DescService);
-      const methodEntries =
-        view === undefined
-          ? registry.decoratorsOf(cls, { def: methodDef })
-          : registry
-              .decoratorsOf(cls)
-              .filter((e) => e.member !== undefined && isRpcEntry(e))
-              .map((e) => ({
-                ...e,
-                options: { name: e.member ?? '', each: (e.options as RpcOptions).each === true },
-              }));
-      for (const entry of methodEntries) {
-        const member = entry.member ?? '';
-        const target = `${cls.name}.${member}`;
-        const spec = entry.options as GrpcMethodSpec;
-        const method = this._methodOf(service, spec.name, target);
-        if (spec.each === true && method.methodKind !== 'bidi_streaming') {
-          throw setupError(
-            'leyyo.grpc.each-not-bidi',
-            `${target} asks for a call per request (each), but ${method.name} is not a bidi method`,
-            {
-              target,
-              method: method.name,
-              hint: 'A handler called once per request answers each one on its own; only a bidi method has requests and answers as two streams.',
-              fix: `Remove each from ${target}, or make ${method.name} a bidi method (stream on both sides).`,
-            },
-          );
-        }
-        const path = `/${service.typeName}/${method.name}`;
-        const other = this._served.get(path);
-        if (other !== undefined) {
-          throw setupError(
-            'leyyo.grpc.duplicate-method',
-            `The method ${path} is served by both ${other.target} and ${target}`,
-            {
-              path,
-              targets: [other.target, target],
-              hint: 'Each gRPC method is served by exactly one handler; with two the server could not pick one.',
-              fix: `Keep @GrpcMethod for ${path} on one of ${other.target} and ${target}; remove it from the other, or point it at another method of the service.`,
-            },
-          );
-        }
-        // The method as a call endpoint on the hub: its template, never the address.
-        const endpoint = {
-          area: 'grpc',
-          tech: server.tech,
-          role: 'server',
-          target: `${service.typeName}/${method.name}`,
-        } as const;
-        callEndpointTool.declare(endpoint);
-        // A client or bidi stream reaches the handler as an async iterable; each request is
-        // checked by @Input as it is read. A bidi method with `each` is called per request.
-        const plan = compileHandler(cls, member, {
-          ...compile,
-          streamInput:
-            method.methodKind === 'client_streaming' ||
-            (method.methodKind === 'bidi_streaming' && spec.each !== true),
-        });
-        this._served.set(path, {
-          method,
-          plan,
-          closed: unsecuredMethods.check({ cls, member, path, plan }),
-          target,
-          observed: callEndpointTool.observer(endpoint),
-          view,
-          isEach: spec.each === true,
-        });
-        const found = services.get(service.typeName) ?? { service, methods: [] };
-        found.methods.push(method);
-        services.set(service.typeName, found);
+      for (const [path, served] of this._compileController(cls, compile, server.tech)) {
+        add(path, served);
+      }
+    }
+    // The lazy controllers: routed from their declarations, importing nothing.
+    for (const [fqn, declared] of this._lazy) {
+      declared.host.check();
+      declared.compile = compile;
+      declared.tech = server.tech;
+      const methods = this._lazyMethodsOf(fqn, declared.options);
+      declared.paths = methods.map((m) => `/${m.parent.typeName}/${m.name}`);
+      for (const method of methods) {
+        callEndpointTool.declare(this._endpointOf(method, server.tech));
+        add(`/${method.parent.typeName}/${method.name}`, { method, target: fqn, lazy: declared });
       }
     }
     for (const { service, methods } of services.values()) {
@@ -740,6 +803,8 @@ class GrpcServerImpl implements GrpcServer {
   }
 
   $testReset(): void {
+    this._lazy = new Map();
+    this._isMounted = false;
     this._closing = new AbortController();
     this._providerCloses = new WeakMap();
     this._provider = undefined;
@@ -747,6 +812,233 @@ class GrpcServerImpl implements GrpcServer {
     this._served = new Map();
     this._routes = [];
     this._address = undefined;
+  }
+
+  /**
+   * Compiles the handlers of a controller class: its methods by their paths.
+   * @throws {DeveloperError} `leyyo.grpc.unknown-method`, `leyyo.grpc.each-not-bidi`, and the
+   * errors of `compileHandler`.
+   */
+  private _compileController(
+    cls: AnyClass,
+    compile: CompileOptions,
+    tech: string,
+  ): Map<string, Served> {
+    const [host] = registry.decoratorsOf(cls, { def: controllerDef });
+    const given = host?.options as DescService | AnyClass;
+    const view = typeof given === 'function' ? grpcContract.viewOf(given) : undefined;
+    const service = view?.service ?? (given as DescService);
+    const methodEntries =
+      view === undefined
+        ? registry.decoratorsOf(cls, { def: methodDef })
+        : registry
+            .decoratorsOf(cls)
+            .filter((e) => e.member !== undefined && isRpcEntry(e))
+            .map((e) => ({
+              ...e,
+              options: { name: e.member ?? '', each: (e.options as RpcOptions).each === true },
+            }));
+    const compiled = new Map<string, Served>();
+    for (const entry of methodEntries) {
+      const member = entry.member ?? '';
+      const target = `${cls.name}.${member}`;
+      const spec = entry.options as GrpcMethodSpec;
+      const method = this._methodOf(service, spec.name, target);
+      if (spec.each === true && method.methodKind !== 'bidi_streaming') {
+        throw setupError(
+          'leyyo.grpc.each-not-bidi',
+          `${target} asks for a call per request (each), but ${method.name} is not a bidi method`,
+          {
+            target,
+            method: method.name,
+            hint: 'A handler called once per request answers each one on its own; only a bidi method has requests and answers as two streams.',
+            fix: `Remove each from ${target}, or make ${method.name} a bidi method (stream on both sides).`,
+          },
+        );
+      }
+      const path = `/${service.typeName}/${method.name}`;
+      // The method as a call endpoint on the hub: its template, never the address.
+      const endpoint = this._endpointOf(method, tech);
+      callEndpointTool.declare(endpoint);
+      // A client or bidi stream reaches the handler as an async iterable; each request is
+      // checked by @Input as it is read. A bidi method with `each` is called per request.
+      const plan = compileHandler(cls, member, {
+        ...compile,
+        streamInput:
+          method.methodKind === 'client_streaming' ||
+          (method.methodKind === 'bidi_streaming' && spec.each !== true),
+      });
+      const served: Served = {
+        method,
+        plan,
+        closed: unsecuredMethods.check({ cls, member, path, plan }),
+        target,
+        observed: callEndpointTool.observer(endpoint),
+        view,
+        isEach: spec.each === true,
+      };
+      const other = compiled.get(path);
+      if (other !== undefined) {
+        throw setupError(
+          'leyyo.grpc.duplicate-method',
+          `The method ${path} is served by both ${other.target} and ${target}`,
+          {
+            path,
+            targets: [other.target, target],
+            hint: 'Each gRPC method is served by exactly one handler; with two the server could not pick one.',
+            fix: `Keep @GrpcMethod for ${path} on one of ${other.target} and ${target}; remove it from the other, or point it at another method of the service.`,
+          },
+        );
+      }
+      compiled.set(path, served);
+    }
+    return compiled;
+  }
+
+  /** The call endpoint of a method on the hub: its template, never the address. */
+  private _endpointOf(method: DescMethod, tech: string) {
+    return {
+      area: 'grpc',
+      tech,
+      role: 'server',
+      target: `${method.parent.typeName}/${method.name}`,
+    } as const;
+  }
+
+  /**
+   * The methods a lazy controller serves, from its declaration: those `methods` names, else every
+   * method of its service.
+   * @throws {DeveloperError} `leyyo.grpc.invalid-service`, `leyyo.grpc.unknown-method`,
+   * `leyyo.grpc.no-methods`.
+   */
+  private _lazyMethodsOf(fqn: string, options: GrpcLazyOptions): DescMethod[] {
+    const service = this._serviceOf(options.service, fqn);
+    const methods =
+      options.methods === undefined
+        ? service.methods
+        : options.methods.map((name) => this._methodOf(service, name, fqn));
+    if (methods.length === 0) {
+      throw this._noMethods(fqn);
+    }
+    return methods;
+  }
+
+  /**
+   * The service of a lazy controller's declaration: the generated service, or that of a code-first
+   * contract.
+   * @throws {DeveloperError} `leyyo.grpc.invalid-service`.
+   */
+  private _serviceOf(given: DescService | AnyClass, fqn: string): DescService {
+    if (typeof given === 'function' && grpcApiOf(given) !== undefined) {
+      return grpcContract.viewOf(given).service;
+    }
+    if ((given as Partial<DescService> | undefined)?.kind !== 'service') {
+      throw setupError(
+        'leyyo.grpc.invalid-service',
+        `grpcServer.lazy takes the generated service or a contract as the service of ${fqn}`,
+        {
+          controller: fqn,
+          hint: 'A lazy controller is served from the start, before its class is loaded, so its declaration names the service its @GrpcController serves.',
+          fix: `grpcServer.lazy('${fqn}', { service: OrderService }), with OrderService imported from the *_pb.ts file protobuf-es generated, or a code-first contract (a class with @GrpcApi).`,
+        },
+      );
+    }
+    return given as DescService;
+  }
+
+  /** The error of a lazy controller that serves no method. */
+  private _noMethods(fqn: string): DeveloperError {
+    return setupError('leyyo.grpc.no-methods', `The lazy controller ${fqn} serves no method`, {
+      controller: fqn,
+      hint: 'A lazy controller is routed the methods of its declaration from the start; without one it would never be called.',
+      fix: `Leave methods out to serve every method of the service, or name them: grpcServer.lazy('${fqn}', { service, methods: ['getOrder'] }).`,
+    });
+  }
+
+  /**
+   * The declaration of a lazy controller through `lazyHost` of `@leyyo/core`, with the server's
+   * errors.
+   * @throws {DeveloperError} `leyyo.grpc.invalid-controller` for a malformed FQN.
+   */
+  private _lazyHost(entry: LazyEntryLike): LazyHost<ReadonlyMap<string, Served>> {
+    return lazyHost<ReadonlyMap<string, Served>>(entry, {
+      errors: {
+        invalid: (controller) =>
+          new DeveloperError(
+            'leyyo.grpc.invalid-controller',
+            `Invalid FQN of a lazy gRPC controller: ${controller}`,
+            {
+              controller,
+              hint: 'A lazy controller is known by the FQN of its class, the entry of a unit that imports its file; the FQN is a dotted name.',
+              fix: "grpcServer.lazy('velo.reports.ReportGrpc', { service: ReportService }), with @Fqn('velo.reports.ReportGrpc') on the class.",
+            },
+          ),
+        unlisted: (controller) =>
+          setupError(
+            'leyyo.grpc.lazy-without-unit',
+            `The lazy gRPC controller ${controller} is the entry of no unit`,
+            {
+              controller,
+              hint: 'A lazy controller is imported through the catalog of @leyyo/core, which finds its file by the entry of a unit; no defined unit lists the FQN.',
+              fix: `defineUnit('velo.reports.ReportsUnit', { entries: { '${controller}': () => import('./report.grpc.ts') } });\nand check both FQNs for a typo.`,
+            },
+          ),
+        loadFailed: (e, controller) =>
+          DeveloperError.from(e, `The lazy gRPC controller ${controller} could not be loaded`, {
+            $code: 'leyyo.grpc.lazy-load-failed',
+            controller,
+            hint: 'A lazy controller is imported through the entry of its unit when the first call of its methods comes; the import failed (a missing module, an error at its top level, a dependency of the unit). The call fails with INTERNAL and the next one loads again.',
+            fix: `Check the entry of ${controller} in its unit: entries: { '${controller}': () => import('./report.grpc.ts') }, and that the module loads on its own.`,
+          }),
+      },
+      prepare: (target, controller) => this._compileLazy(target, controller),
+      onLoaded: (_loaded, loadMs) => {
+        log.info('lazy grpc controller loaded', { controller: lazyFqnOf(entry), loadMs });
+      },
+    });
+  }
+
+  /**
+   * Checks that the class the catalog gave for a lazy controller is a controller of its declared
+   * service and methods, and compiles its handlers.
+   * @throws {DeveloperError} `leyyo.grpc.lazy-not-a-controller`, `leyyo.grpc.lazy-methods-mismatch`,
+   * and the errors of `_compileController`.
+   */
+  private _compileLazy(target: object, fqn: string): ReadonlyMap<string, Served> {
+    const declared = this._lazy.get(fqn);
+    const cls = target as AnyClass;
+    if (
+      typeof target !== 'function' ||
+      !registry.has(cls, controllerDef) ||
+      declared === undefined
+    ) {
+      throw new DeveloperError(
+        'leyyo.grpc.lazy-not-a-controller',
+        `The lazy gRPC controller ${fqn} is not a class of @GrpcController`,
+        {
+          controller: fqn,
+          hint: 'The FQN of a lazy controller names its controller class; the catalog gave a target with that FQN which is no controller.',
+          fix: `@Fqn('${fqn}')\n@GrpcController(ReportService)\nexport class ReportGrpc { @GrpcMethod('getReport') getReport(input: GetReportRequest) { ... } }`,
+        },
+      );
+    }
+    const compiled = this._compileController(cls, declared.compile, declared.tech);
+    const unserved = declared.paths.filter((p) => !compiled.has(p));
+    const undeclared = [...compiled.keys()].filter((p) => !declared.paths.includes(p));
+    if (unserved.length > 0 || undeclared.length > 0) {
+      throw new DeveloperError(
+        'leyyo.grpc.lazy-methods-mismatch',
+        `The methods of the lazy gRPC controller ${fqn} differ from those of its class`,
+        {
+          controller: fqn,
+          unserved,
+          undeclared,
+          hint: 'A lazy controller is routed the methods of grpcServer.lazy from the start, before its class is loaded; its class serves each of them, of the same service, and no other (another one would never be called).',
+          fix: `Declare exactly the methods of its @GrpcController class: grpcServer.lazy('${fqn}', { service, methods: [...] }), with the service of its @GrpcController.`,
+        },
+      );
+    }
+    return compiled;
   }
 
   /** The method of `service` that a handler serves. */
@@ -827,13 +1119,19 @@ class GrpcServerImpl implements GrpcServer {
   }
 
   private async _run(
-    served: Served | undefined,
+    mounted: Mounted | undefined,
     method: DescMethod,
     inbound: GrpcInbound,
     call: GrpcCall,
     path: string,
     handled: (code: number) => void,
   ): Promise<GrpcOutcome> {
+    const served = mounted !== undefined && 'lazy' in mounted ? await this._load(mounted) : mounted;
+    if (served instanceof BaseError) {
+      // The client sees INTERNAL; the log names the problem. The next call loads again.
+      log.error('a lazy grpc controller could not be loaded', served, { path });
+      return { ok: false, failure: failureOf(served, false) };
+    }
     if (served === undefined) {
       return this._failed(
         setupError('leyyo.grpc.not-mounted', `${path} is not mounted`, {
@@ -936,6 +1234,21 @@ class GrpcServerImpl implements GrpcServer {
       };
     } catch (e) {
       return this._failed(e);
+    }
+  }
+
+  /**
+   * The compiled method of a lazy controller, its class loaded on the first call (calls during the
+   * load share it); the error of a failed load, so the call fails with it.
+   */
+  private async _load(mounted: LazyServed): Promise<Served | BaseError | undefined> {
+    try {
+      // Into the container of the mount, as the eager controllers.
+      const container = mounted.lazy.compile.container;
+      const loaded = await mounted.lazy.host.load(container === undefined ? {} : { container });
+      return loaded.get(`/${mounted.method.parent.typeName}/${mounted.method.name}`);
+    } catch (e) {
+      return BaseError.cast(e);
     }
   }
 
