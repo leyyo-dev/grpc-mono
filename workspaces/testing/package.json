@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/grpc-testing",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "The shared tests of the grpc packages of the Leyyo platform, on Vitest (grpcSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
     "grpc",
     "testing",
     "stable",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"

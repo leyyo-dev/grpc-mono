@@ -27,6 +27,7 @@
 🟩 grpc-js
 🟩 provider
 🟩 experimental
+🟩 node-only
 
 🟦 typescript
 
@@ -34,6 +35,8 @@
 🟥 x-mr-child
 
 Stability: experimental, no stability promise yet.
+
+Runtime: Node.js only (@grpc/grpc-js).
 
 # @leyyo/grpc-grpcjs
 
