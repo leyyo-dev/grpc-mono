@@ -34,7 +34,8 @@ default until 2026-11-16 and is taken by the local Weaviate container).
 ## Proto-first
 
 Services may be called from other languages, so the `.proto` files are the contract, not the
-TypeScript code.
+TypeScript code. A second way came later, code first (below): the contract is written in
+TypeScript and its `.proto` is generated from it, so other languages still get a `.proto`.
 
 - Messages and services are generated from the `.proto` files with `buf generate` and
   `protoc-gen-es` (protobuf-es v2): plain TypeScript types and runtime descriptors (`GenService`,
@@ -76,6 +77,9 @@ Leyyo options of `.grpc(...)`, the same type for every server provider:
 | `maxSendMessageBytes`    | 4 MB      |                                              |
 | `drainTimeoutMs`         | 10 000    | closing waits this long for running calls    |
 | `isBaggageTrusted`       | unset     | read the callers' W3C `baggage` (2026-11-15) |
+| `tls`                    | unset     | TLS or mutual TLS of the server (below)      |
+| `health`                 | `true`    | serve `grpc.health.v1.Health`                |
+| `reflection`             | `false`   | serve server reflection                      |
 
 `isBaggageTrusted` decides whether a caller can set the context fields marked `propagate`
 (tenant, flags, locale) through `baggage`; an internal server whose callers are other services
@@ -93,6 +97,28 @@ that takes calls from outside gives `.grpc({ tls: { cert, key } })`, with `ca` a
 `leyyo.grpc.invalid-tls` ("TLS" in the README of `@leyyo/grpc`).
 
 Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none.
+
+## Code first
+
+A contract may be a TypeScript class instead of a generated service: `@GrpcApi(name, { numbers })`
+with `@Rpc()` methods (`stream: 'server' | 'client' | 'bidi'`), whose `@Input` and `@Output` DTOs
+become the messages. `grpcContract.files(Api, numbers)` writes its `.proto` and its numbers module
+(`ProtoNumbers`), kept by a test of the `{name}-contracts` package, so a field or value number never
+changes and a removed one is `reserved`. A contract served without numbers is the developer error
+`leyyo.grpc.contract.no-numbers`. `@GrpcApi(name, { service })` binds a contract to a generated
+service of another `.proto` instead. Details: "Code first" in the README of `@leyyo/grpc`.
+
+## Health, reflection and metrics
+
+- Every server answers `grpc.health.v1.Health` (`Check`, `Watch`) on its own port from
+  `healthChecks.isReady()` of `@leyyo/core`, so Kubernetes probes it with `grpc:`;
+  `.grpc({ health: false })` leaves it out.
+- `.grpc({ reflection: true })` serves server reflection (`v1` and `v1alpha`); it is off by default,
+  as it shows the whole schema to whoever reaches the port.
+- `grpcMetrics` makes `grpc_server_handled_total{grpc_service, grpc_method, grpc_code}` and
+  `grpc_server_handling_seconds{grpc_service, grpc_method}` through `metricFactory` of
+  `@leyyo/core`; the health service's own calls are not counted. `@leyyo/app-infra` plugs into
+  both; `@leyyo/grpc` never depends on it.
 
 ## Handlers
 
@@ -159,6 +185,10 @@ export class OrderGrpc {
   first call loads the class, compiles it as an eager controller (`_compileController`) and checks
   that it serves exactly the declared paths. The service's schema is given at start, never read
   from a record: see "Decided".
+- `each` (`GrpcMethodOptions.each`, `@GrpcMethod('chat', { each: true })` or
+  `@Rpc({ stream: 'bidi', each: true })`) calls the handler of a bidi method once per request, each
+  in a fork of the call's context (`ctx.9.5`); on another kind of method it is the developer error
+  `leyyo.grpc.each-not-bidi`.
 
 ## Clients
 
