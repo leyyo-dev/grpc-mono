@@ -291,10 +291,22 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     const params: ErrorParams = {};
     for (const [key, value] of Object.entries(info.metadata)) {
       if (key !== JSON_KEYS && key !== ITEM_MESSAGE && !OBJECT_KEYS.has(key)) {
-        params[key] = asJson.has(key) ? (JSON.parse(value) as unknown) : value;
+        params[key] = asJson.has(key) ? this._json(value) : value;
       }
     }
     return params;
+  }
+
+  /**
+   * A param the remote listed as JSON: its value, or its text as it came when it is not JSON, so
+   * one bad param never costs the whole error (grpc-17).
+   */
+  private _json(text: string): unknown {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return text;
+    }
   }
 }
 

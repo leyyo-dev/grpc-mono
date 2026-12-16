@@ -72,16 +72,16 @@ describe('broken details', () => {
     };
     assert.equal(grpcStatus.errorOf(broken), undefined);
     assert.equal(grpcStatus.localeOf(broken), undefined);
-    // A param listed as JSON whose text is not JSON.
+    // A param listed as JSON whose text is not JSON keeps its text; the error stays (grpc-17).
     const info = create(ErrorInfoSchema, {
       reason: 'X',
       domain: 'leyyo',
-      metadata: { n: '{', $json: 'n' },
+      metadata: { n: '{', m: '[1]', $json: 'n,m' },
     });
     const value = toBinary(ErrorInfoSchema, info);
-    assert.equal(
+    testMatch.same(
       grpcStatus.errorOf({ code: 9, message: 'x', details: [{ type: info.$typeName, value }] }),
-      undefined,
+      { name: 'X', message: 'x', params: { n: '{', m: [1] } },
     );
   });
 });

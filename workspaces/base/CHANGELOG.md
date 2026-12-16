@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-16)
+
+A remote ErrorInfo param that is not JSON keeps its text (grpc-17)
+
 ## 2.0.50 (2026-12-14)
 
 Add lazy gRPC controllers declared with their service: grpcServer.lazy (common-1665)
