@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-16)
+
+grpcErrorFilters and @GrpcErrorFilter (grpc-21)
+
 ## 2.0.37 (2026-12-14)
 
 Add lazy gRPC controllers declared with their service: grpcServer.lazy (common-1665)

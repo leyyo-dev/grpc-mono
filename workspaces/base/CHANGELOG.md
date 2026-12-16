@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.53 (2026-12-16)
+
+grpcErrorFilters and @GrpcErrorFilter (grpc-21)
+
 ## 2.0.52 (2026-12-16)
 
 gRPC error answers carry time and services (grpc-21)

@@ -38,6 +38,7 @@ import {
   setupError,
   stereotypes,
   toErrorResult,
+  type HandlerResult,
   token,
   testResets,
   timeLimits,
@@ -52,6 +53,7 @@ import type { GrpcStream } from '../wire/stream.ts';
 import { grpcCall } from './grpc-call.ctx.ts';
 import { grpcApiOf, isRpcEntry, type RpcOptions } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
+import { grpcErrorFilters } from './error-filters.ts';
 import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
 import { grpcValidation } from './validation.ts';
@@ -430,7 +432,7 @@ class EachStream implements GrpcStream {
           }),
         );
         if (!result.ok) {
-          this.failure = grpcStatus.failureOf(result.body, result.status, locale);
+          this.failure = filtered(result, locale, this._served.plan);
           return;
         }
         if (result.stream !== undefined) {
@@ -442,7 +444,9 @@ class EachStream implements GrpcStream {
         }
       }
     } catch (e) {
-      this.failure = await this._within(() => Promise.resolve(failureOf(e, true)));
+      this.failure = await this._within(() =>
+        Promise.resolve(failureOf(e, true, this._served.plan)),
+      );
     } finally {
       const code = this.failure?.code ?? 0;
       this._ended(code);
@@ -458,7 +462,7 @@ class EachStream implements GrpcStream {
  * The failure of an error thrown in the call's context; logged when it is the server's (5xx) and
  * the core has not logged it.
  */
-function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
+function failureOf(thrown: unknown, shouldLog: boolean, plan?: HandlerPlan): GrpcFailure {
   const result = toErrorResult(thrown, asl.correlationId);
   if (result.ok) {
     return { code: 13, message: 'internal error', details: [] };
@@ -469,7 +473,21 @@ function failureOf(thrown: unknown, shouldLog: boolean): GrpcFailure {
       method: grpcCall.method,
     });
   }
-  return grpcStatus.failureOf(result.body, result.status, localeOf());
+  return filtered(result, localeOf(), plan);
+}
+
+/**
+ * The failure of an error result through the error filters: those of `plan`'s method and
+ * controller, then `grpcErrorFilters`; the standard failure when none answers.
+ */
+function filtered(
+  result: Extract<HandlerResult, { ok: false }>,
+  locale: string | undefined,
+  plan?: HandlerPlan,
+): GrpcFailure {
+  const standard = grpcStatus.failureOf(result.body, result.status, locale);
+  const own = plan === undefined ? [] : grpcErrorFilters.ofMethod(plan.host, plan.member);
+  return grpcErrorFilters.answer({ error: result.error, body: result.body, standard }, own);
 }
 
 /**
@@ -1144,7 +1162,7 @@ class GrpcServerImpl implements GrpcServer {
     if (served.closed !== undefined) {
       // The client sees INTERNAL; the log names the problem, as the warning at start did.
       log.error('a closed grpc method was called', served.closed, { path });
-      return { ok: false, failure: failureOf(served.closed, false) };
+      return { ok: false, failure: failureOf(served.closed, false, served.plan) };
     }
     const view = served.view;
     if (served.isEach) {
@@ -1191,7 +1209,7 @@ class GrpcServerImpl implements GrpcServer {
       }
     });
     if (!result.ok) {
-      return { ok: false, failure: grpcStatus.failureOf(result.body, result.status, localeOf()) };
+      return { ok: false, failure: filtered(result, localeOf(), served.plan) };
     }
     const isStreaming =
       method.methodKind === 'server_streaming' || method.methodKind === 'bidi_streaming';

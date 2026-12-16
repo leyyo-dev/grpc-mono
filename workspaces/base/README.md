@@ -330,6 +330,23 @@ certificate and key, and `ca` with `isClientCertRequired: true` for mutual TLS:
 error `leyyo.grpc.invalid-tls`. `grpcTestTls()` of `@leyyo/grpc/testing` makes throwaway
 certificates for tests (with `openssl`).
 
+## Error filters
+
+`grpcErrorFilters.add(filter)` changes the failure of an error class on gRPC, as
+`httpErrorFilters` of `@leyyo/server` does for HTTP. A filter (a `GrpcErrorFilterFunction`) gets
+the error as it is, the standard body (`ErrorResponse`, in the call's language, 5xx hidden) and the
+standard failure (status code, message, details), and gives a failure or `undefined` for the next
+filter; the standard failure is the last. `@GrpcErrorFilter(filter)` on a controller or a method
+adds filters asked first: the method's, then its controller's, then the application's. A filter
+that throws is logged and skipped.
+
+```ts
+grpcErrorFilters.add(
+  ({ error, standard }) =>
+    error instanceof OrderLockedError ? { ...standard, code: 14 } : undefined, // UNAVAILABLE
+);
+```
+
 ## A bidi handler per request
 
 `@GrpcMethod('chat', { each: true })` (or `@Rpc({ stream: 'bidi', each: true })`) calls the

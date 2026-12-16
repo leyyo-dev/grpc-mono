@@ -38,6 +38,13 @@ export {
   type GrpcCall,
 } from './server/server.ts';
 export { grpcCall, type GrpcCallFields } from './server/grpc-call.ctx.ts';
+export {
+  GrpcErrorFilter,
+  grpcErrorFilters,
+  type GrpcErrorCase,
+  type GrpcErrorFilterFunction,
+  type GrpcErrorFilters,
+} from './server/error-filters.ts';
 export { grpcHealth, type GrpcHealth, type GrpcHealthTarget } from './server/health.ts';
 export {
   Health,
