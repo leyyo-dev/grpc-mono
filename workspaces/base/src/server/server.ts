@@ -32,6 +32,7 @@ import {
   OnServe,
   OnShutdown,
   propagation,
+  callDeadline,
   provider,
   registry,
   ServiceUnavailableError,
@@ -1113,6 +1114,13 @@ class GrpcServerImpl implements GrpcServer {
         propagation.fromInbound(inbound.metadata, {
           trusted: inbound.isBaggageTrusted ?? this._provider?.isBaggageTrusted,
         });
+        // The time the caller still waits, as server-mono reads it for HTTP (server-441): a
+        // `request-timeout` of its metadata, and its gRPC deadline; the earlier one holds. The
+        // handler's signal and the calls it makes (HTTP, gRPC, brokers) end with it.
+        callDeadline.fromInbound(inbound.metadata);
+        if (inbound.deadline !== undefined) {
+          callDeadline.set(Math.max(0, inbound.deadline.getTime() - Date.now()));
+        }
         // The calls the handler makes end with this one (GrpcClient reads them).
         asl.set(GRPC_INBOUND, {
           signal: inbound.signal,

@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
 import {
   asl,
+  callDeadline,
   BadRequestError,
   ConflictError,
   DeveloperError,
@@ -227,6 +228,16 @@ describe('the errors and the limits of a call', () => {
     await client.call('getOrder', { orderId: 1n });
     assert.equal(channel.requests.at(-1)?.timeoutMs, 5_000);
     assert.equal(channel.requests.at(-1)?.signal, undefined);
+  });
+
+  test('[grpc-t190] a call made in a call with a deadline (an HTTP Request-Timeout) never passes it', async () => {
+    const client = attached();
+    await asl.run('http', async () => {
+      callDeadline.set(250);
+      await client.call('getOrder', { orderId: 1n }, { timeoutMs: 5_000 });
+    });
+    const timeoutMs = channel.requests.at(-1)?.timeoutMs ?? NaN;
+    assert.ok(timeoutMs > 0 && timeoutMs <= 250, String(timeoutMs));
   });
 
   test('[grpc-t69] a client or bidi stream whose source throws fails with that error, as it is', async () => {

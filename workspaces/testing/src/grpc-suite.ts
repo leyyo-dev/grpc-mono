@@ -177,6 +177,17 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
       assert.equal(reply.hasDeadline, true);
     });
 
+    test(`[grpc-t189] the handler's call deadline is the caller's, its gRPC deadline or a shorter request-timeout`, async () => {
+      const left = async (metadata: Record<string, string>): Promise<number> => {
+        const reply = await client.call('trace', {}, { metadata, timeoutMs: 5_000 });
+        return Number(reply.metadata['suite-deadline-ms']);
+      };
+      const own = await left({});
+      assert.ok(own > 0 && own <= 5_000, String(own));
+      const shorter = await left({ 'request-timeout': '0.5' });
+      assert.ok(shorter > 0 && shorter <= 500, String(shorter));
+    });
+
     test(`[grpc-t41] a method without a handler is UNIMPLEMENTED`, async () => {
       await assert.rejects(client.call('missing', { ms: 1 }), NotImplementedError);
     });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.7 (2026-12-16)
+
+gRPC calls carry their deadline in the core's callDeadline (server-441)
+
 ## 2.0.6 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

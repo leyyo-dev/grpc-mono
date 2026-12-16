@@ -1,6 +1,7 @@
 import {
   type AnyClass,
   asl,
+  callDeadline,
   attachGuard,
   BadRequestError,
   type BaseError,
@@ -539,12 +540,14 @@ export class GrpcClient<S extends DescService = DescService> {
         },
       );
     }
-    // Inside a handler of a gRPC call: never past its deadline, and cancelled with it.
+    // Inside a handler of a gRPC call: never past its deadline, and cancelled with it; inside
+    // any call with a deadline (`Request-Timeout` of an HTTP call, server-441): never past it.
     const inbound = asl.find(GRPC_INBOUND);
-    const remainingMs =
-      inbound?.deadline === undefined
-        ? undefined
-        : Math.max(1, Math.ceil(inbound.deadline.getTime() - Date.now()));
+    const lefts = [
+      inbound?.deadline === undefined ? undefined : inbound.deadline.getTime() - Date.now(),
+      callDeadline.remainingMs,
+    ].filter((ms): ms is number => ms !== undefined);
+    const remainingMs = lefts.length === 0 ? undefined : Math.max(1, Math.ceil(Math.min(...lefts)));
     const effectiveMs = remainingMs === undefined ? timeoutMs : Math.min(timeoutMs, remainingMs);
     const signals = [options.signal, inbound?.signal].filter(
       (s): s is AbortSignal => s !== undefined,

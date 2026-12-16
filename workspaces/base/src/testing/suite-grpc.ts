@@ -2,6 +2,7 @@
 // serves SuiteService has it without the Vitest suite.
 import {
   asl,
+  callDeadline,
   callHandler,
   CALL_REQUEST,
   callLanguage,
@@ -114,6 +115,8 @@ export class SuiteGrpc {
         'suite-request-peer': ctx.get(CALL_REQUEST).peer ?? '',
         // What names the call (`callHandler.source` of @leyyo/core).
         'suite-source': callHandler.source ?? '',
+        // The time the caller still waits, in the core's call deadline (server-441).
+        'suite-deadline-ms': String(callDeadline.remainingMs ?? ''),
       },
       hasDeadline: call.deadline !== undefined,
       callService: grpcCall.service ?? '',

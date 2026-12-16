@@ -67,7 +67,11 @@ as `x-forwarded-for` never changes it, so `@leyyo/caller-ip` (rate limits by add
 lists, geo) and the trusted gateways of `@leyyo/caller-gateway` read it (grpc-t154).
 A call a handler makes to another service is never given a later deadline than the handler's own
 call, and it is cancelled with it; the deadline is fixed when the call is made, so a stream
-iterated later keeps it (grpc-t68, grpc-t59). A failed call throws the error the service answered when the client is
+iterated later keeps it (grpc-t68, grpc-t59). The time the caller still waits is the call's deadline in
+`callDeadline` of `@leyyo/core`, as server-mono reads `Request-Timeout` for HTTP: its gRPC deadline,
+or a shorter `request-timeout` of its metadata; the handler's signal and every call it makes
+(HTTP, gRPC) end with it (grpc-t189). A gRPC call made inside any call with a deadline (an HTTP
+call with `Request-Timeout`) never passes it either (grpc-t190). A failed call throws the error the service answered when the client is
 `internal`, its class is known here and it fits the gRPC status, else the error of the status (see
 "The audience of a client"); a client or bidi
 stream whose `inputs` throw fails with that error as it is. `close()` of `grpcServer` forgets the

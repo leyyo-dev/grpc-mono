@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-16)
+
+gRPC calls carry their deadline in the core's callDeadline (server-441)
+
 ## 2.0.53 (2026-12-16)
 
 grpcErrorFilters and @GrpcErrorFilter (grpc-21)
