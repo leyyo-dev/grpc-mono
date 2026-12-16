@@ -23,6 +23,9 @@ import {
   transportPolicy,
   type TransportInsecure,
 } from '@leyyo/core';
+import { circuits, type Circuit } from '@leyyo/util-circuit';
+import { remoteServices, type RemoteServiceDef } from '@leyyo/util-remote';
+import { retryTool } from '@leyyo/util-retry';
 import { rpcsOf } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
 import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
@@ -115,6 +118,22 @@ export interface GrpcClientConfig {
   readonly insecure?: TransportInsecure;
   /** The thresholds of every call of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
+  /**
+   * The service it calls, a class of `@RemoteService` (`@leyyo/util-remote`), shared with the HTTP
+   * clients of the same service (grpc-20). The client takes from it what it does not give itself:
+   * - the target (`grpcTarget`), when the setup has no `.target(...)`;
+   * - `timeoutMs` and the `remote` name;
+   * - its token, sent as `authorization: Bearer ...` metadata on every call that carries no
+   *   `authorization` of its own; a stream asks for it when its iteration starts;
+   * - `retry`: a unary call that could not reach the server (`GrpcClientNetworkError`) is tried
+   *   again, each try with a deadline of its own; a call that timed out or was answered is not
+   *   (it may have been done), and streams go once;
+   * - `circuit`, one per service named after its FQN whatever client or transport calls it: it
+   *   counts the unary and client-streaming calls that could not reach the server or timed out, and
+   *   while it is open such a call fails with `CircuitOpenError` without being sent. Server and
+   *   bidi streams are not guarded.
+   */
+  readonly remoteService?: AnyClass;
 }
 
 /** Options of one call. */
@@ -157,6 +176,8 @@ interface Prepared {
   /** When the call started, `performance.now()`. */
   readonly startedAt: number;
   readonly threshold: DurationThreshold | undefined;
+  /** The metadata of `request`, to add the token of the service to. */
+  readonly metadata: Record<string, string>;
 }
 
 /** What the requests of a client-streaming or bidi call threw, so the call fails with it. */
@@ -290,6 +311,8 @@ export class GrpcClient<S extends DescService = DescService> {
   private _channel: GrpcChannel | undefined;
   /** The code-first contract of the service: requests and answers are DTO data. */
   private readonly _view: GrpcContractView | undefined;
+  /** The `@RemoteService` of the config, when it names one. */
+  private readonly _remoteService: RemoteServiceDef | undefined;
 
   /** The setup of a client: `.service(...)`, `.target(...)`, `.options(...)`, `.attach()`. */
   static create(name?: string): GrpcTargetSetup {
@@ -301,7 +324,9 @@ export class GrpcClient<S extends DescService = DescService> {
     this.service = service;
     this.target = target;
     this._config = config;
-    this.remote = config.remote ?? this._remoteOf(target);
+    this._remoteService =
+      config.remoteService === undefined ? undefined : remoteServices.get(config.remoteService);
+    this.remote = config.remote ?? this._remoteService?.remote ?? this._remoteOf(target);
     this._view = grpcContract.findView(service);
     // A code-first contract is served by a service of the same system.
     // A contract bound to another .proto (`@GrpcApi(name, { service })`) may stand for a third party's
@@ -316,7 +341,9 @@ export class GrpcClient<S extends DescService = DescService> {
       name,
       address: target,
       tls: config.tls === undefined || config.tls === false ? 'none' : 'verified',
-      hasCredentials: Object.keys(config.metadata ?? {}).some((k) => CREDENTIAL_KEY.test(k)),
+      hasCredentials:
+        this._remoteService?.token !== undefined ||
+        Object.keys(config.metadata ?? {}).some((k) => CREDENTIAL_KEY.test(k)),
       insecure: config.insecure,
       setting: 'the tls option of the GrpcClient, or its insecure option',
     });
@@ -393,17 +420,82 @@ export class GrpcClient<S extends DescService = DescService> {
     input: InputOf<S, K>,
     options: GrpcCallOptions = {},
   ): Promise<OutputOf<S, K>> {
-    const call = this._prepare(name, 'unary', options);
-    const reply = await call.channel.unary(
-      call.method,
-      this._requestOf(call.method, input),
-      call.request,
-    );
-    const duration = this._durationOf(call, !reply.ok);
-    if (reply.ok) {
-      return this._answerOf(reply.message);
+    // Checked once, before the circuit and the tries: a wrong name or option is no failed call.
+    let prepared: Prepared | undefined = this._prepare(name, 'unary', options);
+    const attempt = async (): Promise<OutputOf<S, K>> => {
+      const call = prepared ?? this._prepare(name, 'unary', options);
+      prepared = undefined;
+      await this._authorize(call);
+      const reply = await call.channel.unary(
+        call.method,
+        this._requestOf(call.method, input),
+        call.request,
+      );
+      const duration = this._durationOf(call, !reply.ok);
+      if (reply.ok) {
+        return this._answerOf(reply.message);
+      }
+      throw this._errorOf(reply.failure, call, duration);
+    };
+    const circuit = this._circuitOf();
+    const once = circuit === undefined ? attempt : () => circuit.run(attempt);
+    const retry = this._remoteService?.retry;
+    if (retry === undefined) {
+      return once();
     }
-    throw this._errorOf(reply.failure, call, duration);
+    return retryTool.run(once, {
+      ...retry,
+      // Only a server that could not be reached: an answered or timed-out call may have been done.
+      isRetryable: (e) => e instanceof GrpcClientNetworkError,
+      signal: options.signal,
+    });
+  }
+
+  /**
+   * The circuit of the service, when its `@RemoteService` has one: named after the FQN, so the
+   * HTTP clients of the service share it. A failure is a call that could not reach the server or
+   * timed out, never an answer of the service.
+   */
+  private _circuitOf(): Circuit | undefined {
+    const service = this._remoteService;
+    if (service?.circuit === undefined) {
+      return undefined;
+    }
+    const { isFailure, ...rest } = service.circuit;
+    return circuits.of(service.fqn, {
+      ...rest,
+      isFailure: (e) =>
+        (e instanceof GrpcClientNetworkError || e instanceof GrpcClientTimeoutError) &&
+        (isFailure?.(e) ?? true),
+    });
+  }
+
+  /**
+   * Adds the token of the service (`@RemoteService({ token })`) as `authorization` metadata,
+   * unless the call or the client gave one.
+   * @throws {unknown} what the token provider threw, as it is.
+   * @throws {BadRequestError} a token the metadata cannot carry.
+   */
+  private async _authorize(call: Prepared): Promise<void> {
+    const provide = this._remoteService?.token;
+    if (provide === undefined || call.metadata['authorization'] !== undefined) {
+      return;
+    }
+    const token = await provide();
+    if (token !== undefined && token !== '') {
+      const authorization = `Bearer ${token}`;
+      checkMetadataValues({ authorization }, call.path, this.target);
+      call.metadata['authorization'] = authorization;
+    }
+  }
+
+  /**
+   * A stream that asks for the token of the service when its iteration starts, then opens.
+   * @yields {T} the messages of the opened stream.
+   */
+  private async *_authorized<T>(call: Prepared, open: () => AsyncIterable<T>): AsyncIterable<T> {
+    await this._authorize(call);
+    yield* open();
   }
 
   /**
@@ -419,12 +511,12 @@ export class GrpcClient<S extends DescService = DescService> {
     options: GrpcCallOptions = {},
   ): AsyncIterable<OutputOf<S, K>> {
     const call = this._prepare(name, 'server_streaming', options);
-    const stream = call.channel.serverStream(
-      call.method,
-      this._requestOf(call.method, input),
-      call.request,
-    );
-    return this._read(stream, call);
+    const open = (): AsyncIterable<OutputOf<S, K>> =>
+      this._read(
+        call.channel.serverStream(call.method, this._requestOf(call.method, input), call.request),
+        call,
+      );
+    return this._remoteService?.token === undefined ? open() : this._authorized(call, open);
   }
 
   /**
@@ -440,20 +532,25 @@ export class GrpcClient<S extends DescService = DescService> {
     options: GrpcCallOptions = {},
   ): Promise<OutputOf<S, K>> {
     const call = this._prepare(name, 'client_streaming', options);
-    const source: Source = { isFailed: false, error: undefined };
-    const reply = await call.channel.clientStream(
-      call.method,
-      this._write(call.method, inputs, source),
-      call.request,
-    );
-    const duration = this._durationOf(call, !reply.ok || source.isFailed);
-    if (source.isFailed) {
-      throw source.error;
-    }
-    if (reply.ok) {
-      return this._answerOf(reply.message);
-    }
-    throw this._errorOf(reply.failure, call, duration);
+    const send = async (): Promise<OutputOf<S, K>> => {
+      await this._authorize(call);
+      const source: Source = { isFailed: false, error: undefined };
+      const reply = await call.channel.clientStream(
+        call.method,
+        this._write(call.method, inputs, source),
+        call.request,
+      );
+      const duration = this._durationOf(call, !reply.ok || source.isFailed);
+      if (source.isFailed) {
+        throw source.error;
+      }
+      if (reply.ok) {
+        return this._answerOf(reply.message);
+      }
+      throw this._errorOf(reply.failure, call, duration);
+    };
+    const circuit = this._circuitOf();
+    return circuit === undefined ? send() : circuit.run(send);
   }
 
   /**
@@ -469,13 +566,16 @@ export class GrpcClient<S extends DescService = DescService> {
     options: GrpcCallOptions = {},
   ): AsyncIterable<OutputOf<S, K>> {
     const call = this._prepare(name, 'bidi_streaming', options);
-    const source: Source = { isFailed: false, error: undefined };
-    const stream = call.channel.bidiStream(
-      call.method,
-      this._write(call.method, inputs, source),
-      call.request,
-    );
-    return this._read(stream, call, source);
+    const open = (): AsyncIterable<OutputOf<S, K>> => {
+      const source: Source = { isFailed: false, error: undefined };
+      const stream = call.channel.bidiStream(
+        call.method,
+        this._write(call.method, inputs, source),
+        call.request,
+      );
+      return this._read(stream, call, source);
+    };
+    return this._remoteService?.token === undefined ? open() : this._authorized(call, open);
   }
 
   /**
@@ -528,7 +628,11 @@ export class GrpcClient<S extends DescService = DescService> {
     checkThreshold(options.durationThreshold);
     checkMetadata(options.metadata);
     const sender = provider.get(GrpcClientProvider);
-    const timeoutMs = options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs;
+    const timeoutMs =
+      options.timeoutMs ??
+      this._config.timeoutMs ??
+      this._remoteService?.timeoutMs ??
+      sender.timeoutMs;
     if (timeoutMs === undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-timeout',
@@ -586,6 +690,7 @@ export class GrpcClient<S extends DescService = DescService> {
       startedAt: performance.now(),
       threshold:
         options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold,
+      metadata,
     };
   }
 
@@ -938,13 +1043,16 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       name: this._name ?? 'main',
       owner: '@leyyo/grpc',
     });
+    const remoteService = this._config?.remoteService;
+    this._target ??=
+      remoteService === undefined ? undefined : remoteServices.grpcTargetOf(remoteService);
     if (this._service === undefined || this._target === undefined) {
       throw new DeveloperError(
         'leyyo.grpc.client.missing-options',
         'A gRPC client needs .service(...) and .target(...)',
         {
           name: this._name ?? 'main',
-          hint: 'A client calls the methods of one generated service on one target, so both are needed to create it.',
+          hint: 'A client calls the methods of one generated service on one target, so both are needed to create it; the target may come from the grpcTarget of its @RemoteService (options({ remoteService })).',
           fix: `Give both on the setup: GrpcClient.create(${this._name === undefined ? '' : `'${this._name}'`}).service(OrderService).target('orders-service:50052'), the target from the config of the environment.`,
         },
       );

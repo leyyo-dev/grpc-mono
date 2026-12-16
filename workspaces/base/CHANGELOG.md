@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.55 (2026-12-16)
+
+GrpcClient takes a @RemoteService: target, token, time limit, retry and circuit (grpc-20)
+
 ## 2.0.54 (2026-12-16)
 
 gRPC calls carry their deadline in the core's callDeadline (server-441)

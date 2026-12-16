@@ -283,6 +283,42 @@ a bound contract made the client internal before; an unknown value is the develo
   `GrpcClientUpstreamError` is an answer, not a failure: asking again gives the same one, so do
   not list it (or its base `BadGatewayError`) in a `retryOn`.
 
+## A client of a remote service
+
+A service called over HTTP and gRPC is written once, on a class of `@RemoteService`
+(`@leyyo/util-remote`); the gRPC client takes from it what it does not give itself:
+
+```ts
+@RemoteService({
+  baseUrl: () => config.get(StockConfig).baseUrl,
+  grpcTarget: () => config.get(StockConfig).grpcTarget,
+  token: oidcClientCredentials({ ... }),
+  timeoutMs: 3000,
+  retry: { times: 2 },
+  circuit: { failureRate: 0.5 },
+})
+export class StockService {}
+
+GrpcClient.create('stock').contract(StockApi).options({ remoteService: StockService }).attach();
+```
+
+- The target is `grpcTarget` when the setup has no `.target(...)`; `timeoutMs` and `remote` are
+  the service's unless the client or the call gives its own (grpc-t191).
+- The token goes as `authorization: Bearer ...` metadata on every call that carries no
+  `authorization` of its own; a stream asks for it when its iteration starts.
+- `retry` tries a unary call again only when the server could not be reached
+  (`GrpcClientNetworkError`), each try with a deadline of its own, all of them inside the deadline
+  of the call it is made in. A call that timed out or was answered is never tried again: it may
+  have been done. Streams go once (grpc-t192).
+- `circuit` is one circuit per service, named after its FQN, shared with the HTTP clients of the
+  service. It counts the unary and client-streaming calls that could not reach the server or timed
+  out, never an answer of the service; while it is open such a call fails with `CircuitOpenError`
+  of `@leyyo/util-circuit` without being sent (grpc-t193). Known limit: server and bidi streams
+  are neither counted nor stopped by it.
+
+`@leyyo/util-remote`, `@leyyo/util-retry` and `@leyyo/util-circuit` are peer dependencies of
+`@leyyo/grpc`.
+
 ## Metadata values
 
 A metadata value is checked once the metadata is complete (the client's, the call's and the

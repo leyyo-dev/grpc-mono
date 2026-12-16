@@ -22,6 +22,7 @@ import {
   GrpcApi,
   GrpcClient,
   GrpcClientNetworkError,
+  GrpcClientTimeoutError,
   GrpcClientUpstreamError,
   GrpcClientProvider,
   GrpcClientSetup,
@@ -38,6 +39,8 @@ import {
   rpcContract,
 } from '@leyyo/grpc';
 import { SuiteService, suiteTenant } from '@leyyo/grpc/testing';
+import { CircuitOpenError, circuits } from '@leyyo/util-circuit';
+import { RemoteService } from '@leyyo/util-remote';
 import { GRPC_INBOUND } from '../src/wire/inbound.ts';
 
 const CANCELLED: GrpcFailure = { code: 1, message: 'cancelled', details: [] };
@@ -47,13 +50,18 @@ class FakeChannel implements GrpcChannel {
   readonly requests: GrpcCallRequest[] = [];
   readonly sent: Message[] = [];
   reply: GrpcReply | undefined;
+  /** Answers given once each, in order, before `reply`. */
+  replies: GrpcReply[] = [];
 
   unary(method: DescMethod, _message: Message, request: GrpcCallRequest): Promise<GrpcReply> {
     this.requests.push(request);
-    return Promise.resolve(this.reply ?? { ok: true, message: create(method.output) });
+    return Promise.resolve(
+      this.replies.shift() ?? this.reply ?? { ok: true, message: create(method.output) },
+    );
   }
 
-  serverStream(): GrpcStream {
+  serverStream(_method: DescMethod, _message: Message, request: GrpcCallRequest): GrpcStream {
+    this.requests.push(request);
     return {
       failure: undefined,
       async *[Symbol.asyncIterator](): AsyncIterator<Message> {
@@ -174,6 +182,9 @@ afterEach(() => {
   grpcClients.$testReset();
   provider.$testClear('grpc-client');
   channel.reply = undefined;
+  channel.replies = [];
+  channel.requests.length = 0;
+  circuits.$testReset();
 });
 
 /** The lines `a` and `b`, then the error. */
@@ -255,6 +266,100 @@ describe('the errors and the limits of a call', () => {
     });
     assert.equal(failed, thrown);
     assert.equal(seen.length, 2);
+  });
+});
+
+describe('a client of a @RemoteService (grpc-20)', () => {
+  const UNAVAILABLE: GrpcReply = {
+    ok: false,
+    failure: { code: 14, message: 'no connection', details: [] },
+  };
+
+  test('[grpc-t191] takes the target, the time limit, the remote name and the token of its service', async () => {
+    let tokens = 0;
+    @RemoteService({
+      grpcTarget: () => 'stock:50052',
+      remote: 'stock-service',
+      timeoutMs: 1_200,
+      token: () => `t-${String(++tokens)}`,
+    })
+    class StockService {}
+    FakeClientProvider.create().client({ timeoutMs: 5_000 }).attach();
+    const client = GrpcClient.create('stock')
+      .service(SuiteService)
+      .options({ tls: true, remoteService: StockService })
+      .attach();
+    assert.equal(client.target, 'stock:50052');
+    assert.equal(client.remote, 'stock-service');
+    await client.call('getOrder', { orderId: 1n });
+    testMatch.like(channel.requests.at(-1), {
+      timeoutMs: 1_200,
+      metadata: { authorization: 'Bearer t-1' },
+    });
+    // The call's own authorization wins, and no token is asked for.
+    await client.call('getOrder', { orderId: 1n }, { metadata: { authorization: 'Basic own' } });
+    assert.equal(lastMetadata()['authorization'], 'Basic own');
+    assert.equal(tokens, 1);
+    // A stream asks when its iteration starts.
+    const stream = client.callServerStream('watch', { orderId: 1n, count: 0 });
+    assert.equal(tokens, 1);
+    const orders: unknown[] = [];
+    for await (const order of stream) {
+      orders.push(order);
+    }
+    assert.equal(orders.length, 0);
+    assert.equal(lastMetadata()['authorization'], 'Bearer t-2');
+    await client
+      .callClientStream('sum', broken(new ConflictError({ reason: 'source' })))
+      .catch(() => undefined);
+    assert.equal(lastMetadata()['authorization'], 'Bearer t-3');
+  });
+
+  test('[grpc-t192] a unary call that could not reach the server is tried again; a timed-out one is not', async () => {
+    @RemoteService({ grpcTarget: 'stock:50052', retry: { times: 2, delayMs: 0 } })
+    class RetriedService {}
+    const client = attached({ tls: true, remoteService: RetriedService }, 'retried');
+    channel.replies = [UNAVAILABLE, UNAVAILABLE];
+    await client.call('getOrder', { orderId: 1n });
+    assert.equal(channel.requests.length, 3);
+    channel.replies = [UNAVAILABLE, UNAVAILABLE, UNAVAILABLE];
+    assert.ok(
+      (await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }))) instanceof
+        GrpcClientNetworkError,
+    );
+    assert.equal(channel.requests.length, 6);
+    channel.replies = [{ ok: false, failure: { code: 4, message: 'late', details: [] } }];
+    assert.ok(
+      (await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }))) instanceof
+        GrpcClientTimeoutError,
+    );
+    assert.equal(channel.requests.length, 7);
+  });
+
+  test('[grpc-t193] the circuit of the service opens on calls that do not reach it, never on its answers', async () => {
+    @RemoteService({
+      grpcTarget: 'stock:50052',
+      circuit: { failureRate: 0.5, windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+    })
+    class GuardedService {}
+    const client = attached({ tls: true, remoteService: GuardedService }, 'guarded');
+    // Answers of the service, errors too, keep it closed.
+    channel.reply = { ok: false, failure: { code: 5, message: 'none', details: [] } };
+    for (let index = 0; index < 4; index++) {
+      assert.ok(
+        (await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }))) instanceof
+          NotFoundError,
+      );
+    }
+    channel.reply = UNAVAILABLE;
+    await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }));
+    await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }));
+    const sent = channel.requests.length;
+    assert.ok(
+      (await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }))) instanceof
+        CircuitOpenError,
+    );
+    assert.equal(channel.requests.length, sent);
   });
 });
 
