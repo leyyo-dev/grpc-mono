@@ -1,6 +1,6 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { HIDDEN_ERROR_NAME } from '@leyyo/core';
+import { errorServices, HIDDEN_ERROR_NAME, reviveError } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { grpcStatus } from '@leyyo/grpc';
@@ -27,6 +27,33 @@ describe('the failure of an error', () => {
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(locked, 409)), undefined);
     const hidden = { name: HIDDEN_ERROR_NAME, message: 'Internal error', params: {} };
     assert.equal(grpcStatus.localeOf(grpcStatus.failureOf(hidden, 500, 'tr')), undefined);
+  });
+});
+
+describe('time and services of an error answer', () => {
+  test('[grpc-t186] travel in the first ErrorInfo, come back with the error and stay with the revived one (grpc-21)', () => {
+    const answer = {
+      name: 'OrderLockedError',
+      message: 'Order 13 is locked',
+      params: { orderId: 13 },
+      time: 1765000000000,
+      services: ['stock-service', 'order-service'],
+    };
+    const known = grpcStatus.errorOf(grpcStatus.failureOf(answer, 409));
+    testMatch.same(known, answer);
+    assert.ok(known !== undefined);
+    testMatch.same(errorServices.find(reviveError(known, 409)), ['stock-service', 'order-service']);
+    // Never params; an answer without them, or with broken ones, has none.
+    const info = create(ErrorInfoSchema, {
+      reason: 'X',
+      domain: 'leyyo',
+      metadata: { $time: 'soon', $services: '[1]' },
+    });
+    const value = toBinary(ErrorInfoSchema, info);
+    testMatch.same(
+      grpcStatus.errorOf({ code: 9, message: 'x', details: [{ type: info.$typeName, value }] }),
+      { name: 'X', message: 'x', params: {} },
+    );
   });
 });
 

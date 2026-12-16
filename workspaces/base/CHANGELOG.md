@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.52 (2026-12-16)
+
+gRPC error answers carry time and services (grpc-21)
+
 ## 2.0.51 (2026-12-16)
 
 A remote ErrorInfo param that is not JSON keeps its text (grpc-17)

@@ -4,7 +4,13 @@ import './guard.ts';
 import './literals.ts';
 
 // The wire: the gRPC status of errors and the messages of handlers' answers.
-export { ERROR_DOMAIN, type GrpcStatusTool, grpcStatus, JSON_KEYS } from './wire/status.ts';
+export {
+  ERROR_DOMAIN,
+  type GrpcErrorAnswer,
+  type GrpcStatusTool,
+  grpcStatus,
+  JSON_KEYS,
+} from './wire/status.ts';
 export type { GrpcDetail, GrpcFailure } from './wire/status.ts';
 export { type MessageTool, messageTool } from './wire/message.ts';
 export type { GrpcStream } from './wire/stream.ts';

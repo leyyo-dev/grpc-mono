@@ -1,4 +1,9 @@
-import { type ErrorParams, HIDDEN_ERROR_NAMES, type PublicError } from '@leyyo/core';
+import {
+  type ErrorParams,
+  type ErrorResponse,
+  HIDDEN_ERROR_NAMES,
+  type PublicError,
+} from '@leyyo/core';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { AnySchema } from '@bufbuild/protobuf/wkt';
 import {
@@ -34,6 +39,18 @@ export const JSON_KEYS = '$json';
  * error's own, so each item carries its message here; the item's params leave it out.
  */
 const ITEM_MESSAGE = '$message';
+
+/** The metadata key of `time` of an error answer (UTC epoch milliseconds), on its first `ErrorInfo`. */
+const TIME = '$time';
+
+/** The metadata key of `services` of an error answer (a JSON array), on its first `ErrorInfo`. */
+const SERVICES = '$services';
+
+/** The keys of the `ErrorInfo` metadata that are no params. */
+const OWN_KEYS: ReadonlySet<string> = new Set([JSON_KEYS, ITEM_MESSAGE, TIME, SERVICES]);
+
+/** An error answer as a failure carries it: the error, when it happened and where it went. */
+export type GrpcErrorAnswer = PublicError & Partial<Pick<ErrorResponse, 'time' | 'services'>>;
 
 /**
  * Keys every JavaScript object has; a remote `ErrorInfo.metadata` key with such a name would
@@ -114,9 +131,10 @@ export interface GrpcStatusTool {
    * `google.rpc.ErrorInfo` (its name in `reason`), one more `ErrorInfo` per item of a
    * `MultipleError`. With `locale`, the language its message was written in (the error texts of
    * the call), a `google.rpc.LocalizedMessage` follows, gRPC's `Content-Language`; never for a
-   * hidden server error, whose message is no text of the call.
+   * hidden server error, whose message is no text of the call. The `time` and `services` of an
+   * error answer travel in the first `ErrorInfo` (`$time`, `$services`), as in the HTTP body.
    */
-  failureOf(error: PublicError, status: number, locale?: string): GrpcFailure;
+  failureOf(error: GrpcErrorAnswer, status: number, locale?: string): GrpcFailure;
   /**
    * The locale of a failure's `google.rpc.LocalizedMessage`; `undefined` without one, or for one
    * whose bytes are not a `LocalizedMessage`.
@@ -125,9 +143,10 @@ export interface GrpcStatusTool {
   /**
    * The Leyyo error a failure carries, or `undefined` when it carries none (another server) or
    * its `ErrorInfo` cannot be read (bytes or params that are broken): the failure then stands for
-   * itself, by its status.
+   * itself, by its status. Its `time` and `services` come with it when the server sent them, so
+   * `reviveError` keeps the services.
    */
-  errorOf(failure: GrpcFailure): PublicError | undefined;
+  errorOf(failure: GrpcFailure): GrpcErrorAnswer | undefined;
   /** The bytes of `grpc-status-details-bin`: a `google.rpc.Status` with the details. */
   toStatusBin(failure: GrpcFailure): Uint8Array;
   /**
@@ -151,7 +170,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     return CODE_TO_STATUS[code] ?? 500;
   }
 
-  failureOf(error: PublicError, status: number, locale?: string): GrpcFailure {
+  failureOf(error: GrpcErrorAnswer, status: number, locale?: string): GrpcFailure {
     const errors = [error, ...(error.items ?? [])];
     const isLocalized = locale !== undefined && !HIDDEN_ERROR_NAMES.has(error.name);
     return {
@@ -160,7 +179,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
       details: [
         ...errors.map((e, index) => ({
           type: ErrorInfoSchema.typeName,
-          value: toBinary(ErrorInfoSchema, this._infoOf(e, index > 0)),
+          value: toBinary(ErrorInfoSchema, this._infoOf(e, index > 0, index === 0 ? error : {})),
         })),
         ...(isLocalized
           ? [
@@ -189,7 +208,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     }
   }
 
-  errorOf(failure: GrpcFailure): PublicError | undefined {
+  errorOf(failure: GrpcFailure): GrpcErrorAnswer | undefined {
     try {
       return this._errorOf(failure);
     } catch {
@@ -198,7 +217,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
   }
 
   /** The Leyyo error a failure carries. */
-  private _errorOf(failure: GrpcFailure): PublicError | undefined {
+  private _errorOf(failure: GrpcFailure): GrpcErrorAnswer | undefined {
     const infos = failure.details
       .filter((d) => d.type === ErrorInfoSchema.typeName)
       .map((d) => fromBinary(ErrorInfoSchema, d.value))
@@ -211,6 +230,7 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
       name: first.reason,
       message: failure.message,
       params: this._paramsOf(first),
+      ...this._aroundOf(first),
       ...(items.length === 0
         ? {}
         : {
@@ -263,7 +283,11 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
    * Strings as they are, every other value as JSON, listed in `$json`; an item of a
    * `MultipleError` adds its message as `$message`.
    */
-  private _infoOf(error: PublicError, isItem: boolean): ErrorInfo {
+  private _infoOf(
+    error: PublicError,
+    isItem: boolean,
+    around: Partial<Pick<ErrorResponse, 'time' | 'services'>>,
+  ): ErrorInfo {
     const metadata: Record<string, string> = {};
     const asJson: string[] = [];
     for (const [key, value] of Object.entries(error.params)) {
@@ -283,6 +307,12 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     if (isItem) {
       metadata[ITEM_MESSAGE] = error.message;
     }
+    if (typeof around.time === 'number') {
+      metadata[TIME] = String(around.time);
+    }
+    if (around.services !== undefined && around.services.length > 0) {
+      metadata[SERVICES] = JSON.stringify(around.services);
+    }
     return create(ErrorInfoSchema, { reason: error.name, domain: ERROR_DOMAIN, metadata });
   }
 
@@ -290,11 +320,23 @@ class GrpcStatusToolImpl implements GrpcStatusTool {
     const asJson = new Set((info.metadata[JSON_KEYS] ?? '').split(',').filter((k) => k !== ''));
     const params: ErrorParams = {};
     for (const [key, value] of Object.entries(info.metadata)) {
-      if (key !== JSON_KEYS && key !== ITEM_MESSAGE && !OBJECT_KEYS.has(key)) {
+      if (!OWN_KEYS.has(key) && !OBJECT_KEYS.has(key)) {
         params[key] = asJson.has(key) ? this._json(value) : value;
       }
     }
     return params;
+  }
+
+  /** The `time` and `services` of a remote answer; a broken one is left out, never thrown. */
+  private _aroundOf(info: ErrorInfo): Partial<Pick<ErrorResponse, 'time' | 'services'>> {
+    const time = Number(info.metadata[TIME]);
+    const services = this._json(info.metadata[SERVICES] ?? '');
+    return {
+      ...(Number.isSafeInteger(time) && time > 0 ? { time } : {}),
+      ...(Array.isArray(services) && services.every((i) => typeof i === 'string')
+        ? { services: services }
+        : {}),
+    };
   }
 
   /**
