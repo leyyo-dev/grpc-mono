@@ -208,7 +208,8 @@ describe('the errors and the limits of a call', () => {
     const fitting = await failedWith('ServiceUnavailableError', 503);
     assert.ok(fitting instanceof ServiceUnavailableError);
     testMatch.like(fitting.params, { id: 7 });
-    assert.equal(typeof fitting.params['durationMs'], 'number');
+    testMatch.like(fitting.params, { $internal: { durationKind: 'expected' } });
+    assert.equal(fitting.toPublicJSON().params['durationMs'], undefined);
     // A class unknown here: the status says what it is, never a status-less error.
     const unknown = await failedWith('RemoteOnlyError', 503);
     assert.ok(unknown instanceof ServiceUnavailableError);
@@ -441,7 +442,7 @@ describe('the audience of a client', () => {
     assert.ok(named instanceof NotFoundError);
     assert.equal(named.params['id'], undefined);
     assert.equal(named.message.includes('said so'), false);
-    assert.equal(typeof named.params['durationMs'], 'number');
+    testMatch.like(named.params, { $internal: { target: 'orders:50052' } });
     const busy = await failedWith(external, 'ServiceUnavailableError', 503);
     assert.ok(busy instanceof ServiceUnavailableError);
     assert.ok(!(busy instanceof GrpcClientNetworkError));
@@ -482,7 +483,7 @@ describe('the metadata of a call', () => {
       testMatch.like(failed.params, {
         key: 'tenant-id',
         path: '/leyyo.grpc.suite.SuiteService/GetOrder',
-        target: 'orders:50052',
+        $internal: { target: 'orders:50052' },
       });
       assert.equal(JSON.stringify(failed.params).includes(value), false);
       assert.equal(failed.message.includes(value), false);

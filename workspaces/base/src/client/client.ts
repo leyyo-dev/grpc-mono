@@ -278,8 +278,8 @@ function checkMetadataValues(
     if (!key.endsWith('-bin') && !METADATA_VALUE.test(value)) {
       throw new BadRequestError(`The value of the metadata ${key} cannot be sent`, {
         path,
-        target,
         key,
+        $internal: { target },
       });
     }
   }
@@ -777,7 +777,10 @@ export class GrpcClient<S extends DescService = DescService> {
   private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
     const known = grpcStatus.errorOf(failure);
     const status = grpcStatus.statusOf(failure.code);
-    const params = { path: call.path, target: this.target, ...duration };
+    // The address of the server and the call's duration under `$internal` of `@leyyo/core`: this
+    // service's log shows them, an error passed on to its caller never carries them (http-323).
+    const internal = { target: this.target, ...duration };
+    const params = { path: call.path, $internal: internal };
     const isInternal = this.audience === 'internal';
     if (isAuthCode(failure.code) && !this.shouldPassAuthErrors) {
       return new GrpcClientUpstreamError({
@@ -795,7 +798,7 @@ export class GrpcClient<S extends DescService = DescService> {
         (StatusClass !== undefined && revived instanceof StatusClass) ||
         (typeof own === 'number' && grpcStatus.codeOf(own) === failure.code);
       if (isFit) {
-        revived.params = { ...revived.params, ...duration };
+        revived.params = { ...revived.params, $internal: internal };
         return revived;
       }
     }

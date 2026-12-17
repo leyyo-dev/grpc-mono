@@ -336,8 +336,11 @@ CR or LF as `UNAVAILABLE`, a `GrpcClientNetworkError` (502, "could not reach") w
 `durationThreshold: { warnMs, errorMs }` grades every call of a client, as in `@leyyo/http`: on
 the provider (`.client({ durationThreshold })`), the client (`.options(...)`) or the call, the
 nearest one wins. A call over a threshold that did not fail is logged by `leyyo.grpc.GrpcClient` as
-`warn` or `error`; an error of the client (`GrpcClientTimeoutError`, ...) carries `durationMs` and
-`durationKind` in its params. A stream is measured when it ends.
+`warn` or `error`; an error of the call (`GrpcClientTimeoutError`, the class of a status, an
+error revived from the server) carries `durationMs`, `durationKind` and the `target` under
+`$internal` of `@leyyo/core`: this service's log shows them as params, and an error a handler
+passes on never tells its caller the address it called or how long the call took (http-323). A
+stream is measured when it ends.
 
 ## TLS
 

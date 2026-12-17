@@ -86,8 +86,9 @@ describe('duration thresholds of a client', () => {
       suite.call('wait', { ms: 1_000 }, { timeoutMs: 100 }),
     );
     assert.ok(timedOut instanceof GrpcClientTimeoutError);
-    assert.equal(timedOut.params['durationKind'], 'warn');
-    assert.equal(typeof timedOut.params['durationMs'], 'number');
+    const internal = timedOut.params['$internal'] as Record<string, unknown>;
+    assert.equal(internal['durationKind'], 'warn');
+    assert.equal(typeof internal['durationMs'], 'number');
   });
 
   test('[grpc-t96] a threshold that is not a positive whole number is a developer error', () => {

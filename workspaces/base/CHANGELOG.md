@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.56 (2026-12-17)
+
+Same bodiless-answer fix in the gRPC client
+
 ## 2.0.55 (2026-12-16)
 
 GrpcClient takes a @RemoteService: target, token, time limit, retry and circuit (grpc-20)
