@@ -317,6 +317,20 @@ attached after the start failed to listen`, grpc-t197) and `grpcServer.listen()`
    the setups (clients without a provider stop the start, `leyyo.grpc.client.no-provider`) and
    opens nothing an attach could miss (not changed here; read, not tested).
 
+### gRPC-Web adds its route at ready (2026-12-23, record-39)
+
+Decided by the agent that did the todo item (by proposal), not by the user yet.
+
+`GrpcWebHost` was the only host that hands a route to the HTTP server with a real bootstrap hook,
+so an HTTP server attached in a bootstrap hook that ran after it failed the start with
+`leyyo.grpc.web.no-server`, stricter than the document hosts of leyyo/doc-mono. It now mounts at
+`@OnReady({ before: [HttpServerHost] })`, as they do: every bootstrap hook is in time (grpc-t128).
+Nothing in `grpcWeb.mount` needed the bootstrap stage: it reads the HTTP server's context path and
+`GrpcWebConfig` and adds one route with `httpServer.addRoute`; the Connect router is built at the
+first call. The order before `HttpServerHost` keeps the route among those the server has when it
+mounts and listens. An HTTP server attached after `HttpServerHost` mounted is refused by
+leyyo/server-mono itself (`leyyo.http.late-server`), so there is no later moment to serve.
+
 ## Tests
 
 `grpcSuite` of `@leyyo/grpc-testing` runs on a real port: the server provider serves the suite's

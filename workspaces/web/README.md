@@ -43,12 +43,16 @@ server of `@leyyo/server` too, over HTTP/1.1, so a front end calls them through 
 Ingress like any other route. Connect-ES speaks the protocol (`@leyyo/grpc-connect`).
 
 ```ts
-import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at bootstrap
+import '@leyyo/grpc-web'; // the whole setup: GrpcWebHost adds the route at ready
 ```
 
 - The route is `POST /{basic-name}/grpc-web/:service/:method`; `GRPC_WEB_PATH` (`grpc-web`) moves
   it. A browser client (Connect-Web's `createGrpcWebTransport`, or grpc-web) takes
   `https://{gateway}/{basic-name}/grpc-web` as its base URL.
+- `GrpcWebHost` adds the route when the application gets ready, before `HttpServerHost` mounts
+  the routes, and has no bootstrap hook: an HTTP server attached before the start or in any
+  bootstrap hook is in time (grpc-t128). Without one by then the start fails with
+  `leyyo.grpc.web.no-server`.
 - It serves the services the gRPC server mounted, with the same handlers, middleware, errors and
   request checks; a gRPC server provider is attached as usual (`ConnectServerProvider` or
   `GrpcJsServerProvider`).

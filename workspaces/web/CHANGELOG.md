@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.22 (2026-12-23)
+
+an HTTP server attached after the host mounted is refused with leyyo.http.late-server; gRPC-Web adds its route at ready (record-39)
+
 ## 2.0.21 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

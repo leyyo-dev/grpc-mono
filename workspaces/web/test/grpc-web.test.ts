@@ -1,15 +1,16 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { create, fromBinary, toBinary, type MessageShape } from '@bufbuild/protobuf';
-import { config, provider, testResets } from '@leyyo/core';
+import { config, Injectable, OnBootstrap, provider, testResets } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { grpcMetrics, grpcServer } from '@leyyo/grpc';
 // The suite's controller of SuiteService joins every server this file starts.
 import { SuiteService } from '@leyyo/grpc/testing';
 import { ConnectServerProvider } from '@leyyo/grpc-connect';
-import { grpcWeb } from '@leyyo/grpc-web';
+import { grpcWeb, GrpcWebHost } from '@leyyo/grpc-web';
 import {
   httpServer,
+  HttpServerHost,
   MemoryHttpProvider,
   type HttpProviderRoute,
   type HttpReply,
@@ -57,7 +58,27 @@ async function start(): Promise<MemoryHttpProvider> {
 const getOrder = SuiteService.method.getOrder;
 
 describe('gRPC-Web on the HTTP server', () => {
-  test('[grpc-t128] a browser call of a unary method is answered with its message and trailers', async () => {
+  test('[grpc-t128] a browser call of a unary method is answered with its message and trailers; the host adds the route at ready, so an HTTP server attached in a bootstrap hook is in time', async () => {
+    @Injectable()
+    class ServerSetup {
+      // After the host on purpose: it has no bootstrap hook that could miss the server.
+      @OnBootstrap({ after: [GrpcWebHost] })
+      attach(): void {
+        MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+      }
+    }
+    const lifecycle = testTool.lifecycle([HttpServerHost, GrpcWebHost, ServerSetup]);
+    await lifecycle.start();
+    try {
+      assert.equal(grpcWeb.path, '/orders-api/grpc-web/:service/:method');
+      assert.ok(httpServer.routes.some((r) => r.path === grpcWeb.path));
+    } finally {
+      await lifecycle.stop();
+    }
+    await testResets.$testRun();
+    provider.$testClear('http-server');
+    assert.equal(grpcWeb.path, undefined);
+
     const http = await start();
     assert.equal(grpcWeb.path, '/orders-api/grpc-web/:service/:method');
     const reply = await http.inject({

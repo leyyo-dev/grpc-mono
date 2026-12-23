@@ -2,7 +2,7 @@ import {
   asl,
   config,
   Injectable,
-  OnBootstrap,
+  OnReady,
   propagation,
   provider,
   setupError,
@@ -10,7 +10,13 @@ import {
 } from '@leyyo/core';
 import { GrpcServerProvider, grpcServer, type GrpcServiceRoute } from '@leyyo/grpc';
 import { connectServices } from '@leyyo/grpc-connect';
-import { HttpServerProvider, httpServer, type HttpReply, type HttpRequest } from '@leyyo/server';
+import {
+  HttpServerHost,
+  HttpServerProvider,
+  httpServer,
+  type HttpReply,
+  type HttpRequest,
+} from '@leyyo/server';
 import { createConnectRouter, createContextValues } from '@connectrpc/connect';
 import type { UniversalHandler, UniversalServerResponse } from '@connectrpc/connect/protocol';
 import { GrpcWebConfig } from './config/grpc-web.config.ts';
@@ -39,7 +45,8 @@ export interface GrpcWeb {
   /** The full path of the route: `/orders-api/grpc-web/:service/:method`; once mounted. */
   readonly path: string | undefined;
   /**
-   * Adds the route of gRPC-Web to the HTTP server; `GrpcWebHost` does it at bootstrap.
+   * Adds the route of gRPC-Web to the HTTP server; `GrpcWebHost` does it at `ready`, before
+   * `HttpServerHost` mounts.
    * @throws {DeveloperError} `leyyo.grpc.web.no-server` without an HTTP server.
    */
   mount(): void;
@@ -267,13 +274,15 @@ testResets.register('leyyo.grpc.web', () => {
 });
 
 /**
- * Puts gRPC-Web into the lifecycle: its route joins the HTTP server at bootstrap, before the
- * server listens; importing the package is the whole setup.
+ * Puts gRPC-Web into the lifecycle: its route joins the HTTP server when the application gets
+ * ready, before `HttpServerHost` mounts the routes and long before the server listens; importing
+ * the package is the whole setup. It has no bootstrap hook, like the document hosts of
+ * leyyo/doc-mono, so an HTTP server attached in any bootstrap hook is in time (record-39).
  */
 @Injectable()
 export class GrpcWebHost {
   /** Adds the route of gRPC-Web to the HTTP server. */
-  @OnBootstrap()
+  @OnReady({ before: [HttpServerHost] })
   mount(): void {
     grpcWeb.mount();
   }

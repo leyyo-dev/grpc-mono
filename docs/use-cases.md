@@ -334,7 +334,7 @@ and the platform team does not want an Envoy proxy in front of every service jus
 translates gRPC-Web to gRPC.
 
 **What Leyyo offers.** Installing and importing `@leyyo/grpc-web` is the whole setup:
-`GrpcWebHost` adds a route to the HTTP server of `@leyyo/server` at bootstrap and serves every
+`GrpcWebHost` adds a route to the HTTP server of `@leyyo/server` at `ready` and serves every
 gRPC controller as gRPC-Web at `/{context path}/grpc-web/:service/:method` (`GRPC_WEB_PATH`).
 
 ```ts
