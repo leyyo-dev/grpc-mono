@@ -9,6 +9,7 @@ import {
   errorTexts,
   type CallRequest,
   callEndpointTool,
+  type CallEndpointInput,
   closing,
   compileHandler,
   type CompileOptions,
@@ -585,6 +586,11 @@ class GrpcServerImpl implements GrpcServer {
   private _closing = new AbortController();
   private _providerCloses = new WeakMap<GrpcServerProvider, Promise<void>>();
 
+  constructor() {
+    // A hub attached after the mount reads the served methods again; without one nothing is read.
+    callEndpointTool.registerSource('grpc', 'server', () => this._endpoints());
+  }
+
   get paths(): readonly string[] {
     return [...this._served.keys()];
   }
@@ -916,13 +922,26 @@ class GrpcServerImpl implements GrpcServer {
   }
 
   /** The call endpoint of a method on the hub: its template, never the address. */
-  private _endpointOf(method: DescMethod, tech: string) {
+  private _endpointOf(method: DescMethod, tech: string): CallEndpointInput {
     return {
       area: 'grpc',
       tech,
       role: 'server',
       target: `${method.parent.typeName}/${method.name}`,
-    } as const;
+    };
+  }
+
+  /**
+   * The served methods as call endpoints, read by `callEndpointTool` when the hub gets its
+   * transport after the mount (leyyo/common-mono `docs/hooks.md`, section 9): from the methods the
+   * server keeps to route its calls, never a list of its own.
+   */
+  private _endpoints(): CallEndpointInput[] {
+    const tech = this._provider?.tech;
+    if (tech === undefined) {
+      return [];
+    }
+    return [...this._served.values()].map((m) => this._endpointOf(m.method, tech));
   }
 
   /**

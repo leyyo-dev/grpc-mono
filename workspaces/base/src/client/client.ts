@@ -6,6 +6,7 @@ import {
   BadRequestError,
   type BaseError,
   callEndpointTool,
+  type CallEndpointInput,
   correlation,
   DeveloperError,
   httpErrorRegistry,
@@ -214,21 +215,44 @@ class ClientEndpoints {
     let observers = this._observers.get(client);
     if (observers === undefined) {
       observers = new Map();
-      for (const method of client.service.methods) {
-        const endpoint = {
-          area: 'grpc',
-          tech,
-          role: 'client',
-          target: `${client.service.typeName}/${method.name}`,
-          source: client.name,
-          ...(client.remote === undefined ? {} : { remote: client.remote }),
-        } as const;
+      for (const [name, endpoint] of this._endpointsOf(client, tech)) {
         callEndpointTool.declare(endpoint);
-        observers.set(method.name, callEndpointTool.observer(endpoint));
+        observers.set(name, callEndpointTool.observer(endpoint));
       }
       this._observers.set(client, observers);
     }
     return observers;
+  }
+
+  /**
+   * The endpoints of those of `clients` declared so far, read by `callEndpointTool` when the hub
+   * gets its transport after them (leyyo/common-mono `docs/hooks.md`, section 9): built again
+   * from the clients the pool keeps anyway. A client not declared yet (no provider) is left to
+   * its own declaration.
+   */
+  declaredOf(clients: readonly GrpcClient[]): CallEndpointInput[] {
+    const tech = provider.find(GrpcClientProvider)?.tech;
+    if (tech === undefined) {
+      return [];
+    }
+    return clients
+      .filter((c) => this._observers.has(c))
+      .flatMap((c) => this._endpointsOf(c, tech).map(([, endpoint]) => endpoint));
+  }
+
+  /** The methods of `client` as call endpoints, by method name. */
+  private _endpointsOf(client: GrpcClient, tech: string): [string, CallEndpointInput][] {
+    return client.service.methods.map((method) => [
+      method.name,
+      {
+        area: 'grpc',
+        tech,
+        role: 'client',
+        target: `${client.service.typeName}/${method.name}`,
+        source: client.name,
+        ...(client.remote === undefined ? {} : { remote: client.remote }),
+      },
+    ]);
   }
 }
 
@@ -937,6 +961,9 @@ class GrpcClientPoolImpl implements GrpcClientPool {
 }
 
 const pool = new GrpcClientPoolImpl();
+
+// A hub attached after the clients were declared reads them again; without one nothing is read.
+callEndpointTool.registerSource('grpc', 'client', () => clientEndpoints.declaredOf(pool.list()));
 
 /** The gRPC clients of the process: `grpcClients.get('orders')`. */
 export const grpcClients: GrpcClientPool = pool;

@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { callEndpointTool, config, hub, provider, testResets } from '@leyyo/core';
+import { callEndpointTool, config, hub, logger, provider, testResets } from '@leyyo/core';
 import { type RecordingTransport, testMatch, testTool } from '@leyyo/core/testing';
 import {
   GrpcClient,
@@ -75,15 +75,14 @@ const pairs: readonly [
 
 for (const [tech, server, client] of pairs) {
   describe(`call endpoints of ${tech} on the hub`, () => {
-    test(`[grpc-t99] the served methods and the client's methods go up by their template when the hub starts`, async () => {
+    test(`[grpc-t99] the served methods and the client's methods go up by their template when they are mounted and attached`, async () => {
       config.load({
         sources: [testTool.source({ LOG_SHOULD_FETCH_ON_START: 'false' })],
       });
-      await start(server, client);
       const central = testTool.transport();
       hub.use(central);
       testMatch.same(endpointsOf(central, 'grpc.endpoint-declared'), []);
-      await hub.start();
+      await start(server, client);
       const declared = endpointsOf(central, 'grpc.endpoint-declared');
       testMatch.same(
         declared,
@@ -140,6 +139,8 @@ for (const [tech, server, client] of pairs) {
     });
 
     test(`[grpc-t102] the remote option is the remote of the client's endpoints`, () => {
+      // The endpoints are kept only while the hub has a transport for them.
+      hub.use(testTool.transport());
       client({ timeoutMs: 5_000 });
       GrpcClient.create('billing')
         .service(SuiteService)
@@ -152,6 +153,8 @@ for (const [tech, server, client] of pairs) {
     });
 
     test(`[grpc-t103] without the option the remote is the first label of a name host`, () => {
+      // The endpoints are kept only while the hub has a transport for them.
+      hub.use(testTool.transport());
       client({ timeoutMs: 5_000 });
       const cluster = GrpcClient.create('cluster')
         .service(SuiteService)
@@ -170,6 +173,8 @@ for (const [tech, server, client] of pairs) {
     });
 
     test(`[grpc-t104] an IP address or localhost gives no remote`, () => {
+      // The endpoints are kept only while the hub has a transport for them.
+      hub.use(testTool.transport());
       client({ timeoutMs: 5_000 });
       const targets = ['127.0.0.1:50052', 'localhost:50052', '[::1]:50052'];
       for (const [i, target] of targets.entries()) {
@@ -183,6 +188,64 @@ for (const [tech, server, client] of pairs) {
           SuiteService.methods.map(() => undefined),
         );
       }
+    });
+
+    test(`[grpc-t200] a hub attached after the mount and the clients learns both sides from the server and the pool, with no warning of early endpoints`, async () => {
+      const lines = logger.$testCapture();
+      const suiteClient = await start(server, client);
+      testMatch.same(callEndpointTool.declared, []);
+      const central = testTool.transport();
+      hub.use(central);
+      const declared = endpointsOf(central, 'grpc.endpoint-declared');
+      testMatch.same(
+        [...declared].sort(),
+        [
+          ...['GetOrder', 'Trace', 'Wait', 'Watch', 'Sum', 'Echo'].map(
+            (m) => `server ${tech} ${SERVICE}/${m} -`,
+          ),
+          ...SuiteService.methods.map((m) => `client ${tech} ${SERVICE}/${m.name} suite`),
+        ].sort(),
+      );
+      testMatch.same(
+        lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+        [],
+      );
+      // Declared before the hub, observed at the first call after it.
+      await suiteClient.call('getOrder', { orderId: 7n });
+      testMatch.same(endpointsOf(central, 'grpc.endpoint-observed').sort(), [
+        `client ${tech} ${SERVICE}/GetOrder suite`,
+        `server ${tech} ${SERVICE}/GetOrder -`,
+      ]);
+    });
+
+    test(`[grpc-t201] the server and the pool are read once: a client attached after the hub is declared at its attach, not read again`, async () => {
+      await start(server, client);
+      const central = testTool.transport();
+      hub.use(central);
+      const before = endpointsOf(central, 'grpc.endpoint-declared').length;
+      GrpcClient.create('billing')
+        .service(SuiteService)
+        .target('billing.internal:50052')
+        .options({ remote: 'billing-service', tls: true })
+        .attach();
+      const declared = endpointsOf(central, 'grpc.endpoint-declared').slice(before);
+      testMatch.same(
+        declared,
+        SuiteService.methods.map((m) => `client ${tech} ${SERVICE}/${m.name} billing`),
+      );
+      testMatch.same(new Set(remotesOf('billing')), new Set(['billing-service']));
+    });
+
+    test(`[grpc-t202] without a transport of the hub nothing is kept, also when the hub starts and calls are made`, async () => {
+      const lines = logger.$testCapture();
+      const suiteClient = await start(server, client);
+      await hub.start();
+      await suiteClient.call('getOrder', { orderId: 7n });
+      testMatch.same(callEndpointTool.declared, []);
+      testMatch.same(
+        lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+        [],
+      );
     });
   });
 }

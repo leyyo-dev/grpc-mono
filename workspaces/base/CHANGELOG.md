@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.58 (2026-12-23)
+
+a hub attached late reads the endpoints again from the package's own registry (prd.11)
+
 ## 2.0.57 (2026-12-23)
 
 a provider attached after the host mounted joins (ws, grpc) or is refused with a named error (api-doc) (record-39)

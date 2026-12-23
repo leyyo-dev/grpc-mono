@@ -365,3 +365,11 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
   parameter as the method's input, and `compileHandler` of @leyyo/core reads a record of the whole
   stream (written by an older `leyyo gen`) as its item, so an interface types one request as a DTO
   does and no `@Input` is needed. An array parameter is not unwrapped: it is a value, not a stream.
+- Call endpoints for a hub attached late (2026-12-23, `@leyyo/core` 2.0.271; taken by the session
+  that works the todo, not by the user yet): without a transport of the hub the core keeps no
+  endpoint, so `@leyyo/grpc` registers two sources with `callEndpointTool.registerSource`, read
+  once when the transport comes. `('grpc', 'server')` is built from the methods the server routes
+  by (`_served`, lazy controllers included, the built-in health and reflection services not);
+  `('grpc', 'client')` from the clients of `grpcClients` already declared (a client without a
+  provider declares itself at the start). Both use the builder `declare` uses; no list is kept
+  only for it, and the tech is read from the provider at that moment.
