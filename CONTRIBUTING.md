@@ -61,6 +61,13 @@ Providers need no code for it.
   controller and the messages they use (`SuiteService`, `SuiteGrpc`, ...) are in
   `@leyyo/grpc/testing`, which needs no Vitest.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
+- `npm run test:dist` runs the tests on the built packages (after `npm run build`);
+  `LEYYO_TEST_MODE` is `dist` then, `source` otherwise (`vitest.shared.ts`). What a package exports
+  is imported by its name, never from `../src/...`. A test of an internal module is a test of the
+  sources only: it is skipped under `dist` (`test.skipIf(IS_DIST)` / `describe.skipIf(IS_DIST)`)
+  and loads the module with `await import(...)` in a `beforeAll` or in the test, never with a
+  static import, which would register the package's classes a second time beside the built copy
+  (`FQN "…" is already used`); see grpc-t68 of `workspaces/base/test/client.test.ts` (2026-12-23).
 - Shared helpers come from the registry: `testTool` of `@leyyo/core/testing` (config sources, the
   errors a call throws or rejects with, a recording hook transport) and `vitestKit.tempFolder` of
   `@leyyo/test/vitest` for the `buf` checks.

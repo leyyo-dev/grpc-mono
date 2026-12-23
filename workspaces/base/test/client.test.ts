@@ -41,7 +41,9 @@ import {
 import { SuiteService, suiteTenant } from '@leyyo/grpc/testing';
 import { CircuitOpenError, circuits } from '@leyyo/util-circuit';
 import { RemoteService } from '@leyyo/util-remote';
-import { GRPC_INBOUND } from '../src/wire/inbound.ts';
+
+// Tests of internal modules (`../src/...`) run on the sources only; see CONTRIBUTING.md.
+const IS_DIST = process.env['LEYYO_TEST_MODE'] === 'dist';
 
 const CANCELLED: GrpcFailure = { code: 1, message: 'cancelled', details: [] };
 
@@ -221,26 +223,30 @@ describe('the errors and the limits of a call', () => {
     assert.ok((await failedWith('NotFoundError', 404)) instanceof NotFoundError);
   });
 
-  test('[grpc-t68] a call made in a handler ends with the inbound call: its deadline and its cancel', async () => {
-    const client = attached();
-    const inbound = new AbortController();
-    await asl.run('test', async () => {
-      asl.set(GRPC_INBOUND, { deadline: new Date(Date.now() + 300), signal: inbound.signal });
-      await client.call('getOrder', { orderId: 1n }, { timeoutMs: 5_000 });
-      await client.call('getOrder', { orderId: 1n }, { timeoutMs: 100 });
-    });
-    const [first, second] = channel.requests.slice(-2);
-    assert.ok((first?.timeoutMs ?? NaN) <= 300);
-    assert.ok((first?.timeoutMs ?? NaN) > 0);
-    assert.equal(second?.timeoutMs, 100);
-    assert.equal(first?.signal?.aborted, false);
-    inbound.abort();
-    assert.equal(first.signal.aborted, true);
-    // Outside a handler the call keeps its own timeout.
-    await client.call('getOrder', { orderId: 1n });
-    assert.equal(channel.requests.at(-1)?.timeoutMs, 5_000);
-    assert.equal(channel.requests.at(-1)?.signal, undefined);
-  });
+  test.skipIf(IS_DIST)(
+    '[grpc-t68] a call made in a handler ends with the inbound call: its deadline and its cancel',
+    async () => {
+      const { GRPC_INBOUND } = await import('../src/wire/inbound.ts');
+      const client = attached();
+      const inbound = new AbortController();
+      await asl.run('test', async () => {
+        asl.set(GRPC_INBOUND, { deadline: new Date(Date.now() + 300), signal: inbound.signal });
+        await client.call('getOrder', { orderId: 1n }, { timeoutMs: 5_000 });
+        await client.call('getOrder', { orderId: 1n }, { timeoutMs: 100 });
+      });
+      const [first, second] = channel.requests.slice(-2);
+      assert.ok((first?.timeoutMs ?? NaN) <= 300);
+      assert.ok((first?.timeoutMs ?? NaN) > 0);
+      assert.equal(second?.timeoutMs, 100);
+      assert.equal(first?.signal?.aborted, false);
+      inbound.abort();
+      assert.equal(first.signal.aborted, true);
+      // Outside a handler the call keeps its own timeout.
+      await client.call('getOrder', { orderId: 1n });
+      assert.equal(channel.requests.at(-1)?.timeoutMs, 5_000);
+      assert.equal(channel.requests.at(-1)?.signal, undefined);
+    },
+  );
 
   test('[grpc-t190] a call made in a call with a deadline (an HTTP Request-Timeout) never passes it', async () => {
     const client = attached();

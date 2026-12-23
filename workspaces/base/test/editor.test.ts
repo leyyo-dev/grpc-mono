@@ -4,7 +4,6 @@ import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { editorEntries } from '@leyyo/cli-ts';
 import { editor } from '@leyyo/grpc/editor';
-import { protoFiles } from '../src/editor/proto-file.ts';
 import { editorServiceOf, findingsOf } from './editor-service.ts';
 
 const LEYYO_DIAGNOSTIC_CODE = 97000;
@@ -87,48 +86,55 @@ const CODE_FIRST = [
 const AGAIN = '; npm run test:fix writes the .proto again';
 const AT = 'proto/velo/rentals/v1/rental_service.proto';
 
+// `proto-file.ts` is internal: its test runs on the sources only; see CONTRIBUTING.md.
+const IS_DIST = process.env['LEYYO_TEST_MODE'] === 'dist';
+
 describe('.proto files', () => {
-  test('[grpc-t70] reads the package, nested messages, oneofs, maps, enums and streams', () => {
-    const proto = protoFiles.parse(
-      [
-        'syntax = "proto3";',
-        'package velo.fleet.v1;',
-        'option java_multiple_files = true;',
-        'enum Battery { BATTERY_UNSPECIFIED = 0; BATTERY_FULL = 1; }',
-        'message Bike {',
-        '  map<string, Battery> cells = 1;',
-        '  optional string label = 2;',
-        '  oneof where { string dock = 3; Spot spot = 4; }',
-        '  reserved 9;',
-        '  message Spot { double lat = 1; }',
-        '}',
-        'service Fleet { rpc Track(stream Bike) returns (stream .velo.fleet.v1.Bike); }',
-      ].join('\n'),
-    );
-    assert.equal(proto.package, 'velo.fleet.v1');
-    assert.deepEqual([...proto.enums], ['Battery']);
-    assert.deepEqual(
-      proto.messages.get('Bike')?.fields.map((f) => [f.local, f.label, f.type, f.oneof]),
-      [
-        ['cells', 'map', 'Battery', undefined],
-        ['label', 'optional', 'string', undefined],
-        ['dock', 'single', 'string', 'where'],
-        ['spot', 'single', 'Spot', 'where'],
-      ],
-    );
-    assert.equal(protoFiles.messageOf(proto, 'Spot', 'Bike')?.name, 'Bike.Spot');
-    assert.equal(protoFiles.messageOf(proto, 'velo.fleet.v1.Bike')?.name, 'Bike');
-    assert.equal(protoFiles.isEnum(proto, 'Battery', 'Bike'), true);
-    assert.deepEqual(proto.services.get('Fleet'), [
-      {
-        name: 'Track',
-        input: 'Bike',
-        output: 'velo.fleet.v1.Bike',
-        isClientStream: true,
-        isServerStream: true,
-      },
-    ]);
-  });
+  test.skipIf(IS_DIST)(
+    '[grpc-t70] reads the package, nested messages, oneofs, maps, enums and streams',
+    async () => {
+      const { protoFiles } = await import('../src/editor/proto-file.ts');
+      const proto = protoFiles.parse(
+        [
+          'syntax = "proto3";',
+          'package velo.fleet.v1;',
+          'option java_multiple_files = true;',
+          'enum Battery { BATTERY_UNSPECIFIED = 0; BATTERY_FULL = 1; }',
+          'message Bike {',
+          '  map<string, Battery> cells = 1;',
+          '  optional string label = 2;',
+          '  oneof where { string dock = 3; Spot spot = 4; }',
+          '  reserved 9;',
+          '  message Spot { double lat = 1; }',
+          '}',
+          'service Fleet { rpc Track(stream Bike) returns (stream .velo.fleet.v1.Bike); }',
+        ].join('\n'),
+      );
+      assert.equal(proto.package, 'velo.fleet.v1');
+      assert.deepEqual([...proto.enums], ['Battery']);
+      assert.deepEqual(
+        proto.messages.get('Bike')?.fields.map((f) => [f.local, f.label, f.type, f.oneof]),
+        [
+          ['cells', 'map', 'Battery', undefined],
+          ['label', 'optional', 'string', undefined],
+          ['dock', 'single', 'string', 'where'],
+          ['spot', 'single', 'Spot', 'where'],
+        ],
+      );
+      assert.equal(protoFiles.messageOf(proto, 'Spot', 'Bike')?.name, 'Bike.Spot');
+      assert.equal(protoFiles.messageOf(proto, 'velo.fleet.v1.Bike')?.name, 'Bike');
+      assert.equal(protoFiles.isEnum(proto, 'Battery', 'Bike'), true);
+      assert.deepEqual(proto.services.get('Fleet'), [
+        {
+          name: 'Track',
+          input: 'Bike',
+          output: 'velo.fleet.v1.Bike',
+          isClientStream: true,
+          isServerStream: true,
+        },
+      ]);
+    },
+  );
 });
 
 describe('gRPC editor', () => {

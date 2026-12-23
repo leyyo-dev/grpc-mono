@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-23)
+
+tests: the suite passes against the built packages (test:dist); internals read from the source only
+
 ## 2.0.58 (2026-12-23)
 
 a hub attached late reads the endpoints again from the package's own registry (prd.11)

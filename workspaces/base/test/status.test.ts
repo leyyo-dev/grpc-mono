@@ -1,10 +1,18 @@
-import { describe, test } from 'vitest';
+import { beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { errorServices, HIDDEN_ERROR_NAME, reviveError } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { grpcStatus } from '@leyyo/grpc';
-import { ErrorInfoSchema } from '../src/gen/google/rpc/error_details_pb.ts';
+import type { ErrorInfoSchema as ErrorInfoSchemaOfSource } from '../src/gen/google/rpc/error_details_pb.ts';
+
+// The generated message of `google.rpc.ErrorInfo` is not exported: the tests build wire bytes with
+// it, in both modes (it reaches no registry). Loaded at run time, never by a static import.
+let ErrorInfoSchema: typeof ErrorInfoSchemaOfSource;
+
+beforeAll(async () => {
+  ({ ErrorInfoSchema } = await import('../src/gen/google/rpc/error_details_pb.ts'));
+});
 
 describe('the failure of an error', () => {
   const locked = {
