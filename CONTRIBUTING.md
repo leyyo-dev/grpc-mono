@@ -43,6 +43,11 @@ leyyo/websocket-mono is: its methods are routed at start from the declaration, a
 compiled on the first call by the same `_compileController` as an eager one. Its schema comes from
 `service`, never from a `@Lazy()` record, which cannot carry it (`docs/design.md`, "Decided").
 
+A server attached after the host's ready hook (record-39): `onAttach` of the `grpc-server` area
+tells `grpcServerAttachWatch` (`src/server/attach-watch.ts`), and `GrpcServerHost._startLate`
+mounts it in the attach and, after `serve`, listens (`docs/design.md`, "Lifecycle", 2026-12-23).
+Providers need no code for it.
+
 ## Tests
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id

@@ -1,6 +1,7 @@
 import { config, DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import { GrpcServerConfig } from '../config/grpc-server.config.ts';
 import { grpcTlsTool, type GrpcTls } from '../wire/tls-tool.ts';
+import { grpcServerAttachWatch } from './attach-watch.ts';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import type { GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
@@ -210,4 +211,11 @@ export abstract class GrpcServerProvider<N = unknown> extends Provider<N> {
   abstract close(timeoutMs?: number): Promise<void>;
 }
 
-provider.defineArea<GrpcServerProvider>({ area: 'grpc-server', base: GrpcServerProvider });
+provider.defineArea<GrpcServerProvider>({
+  area: 'grpc-server',
+  base: GrpcServerProvider,
+  // The host mounts a server attached after its ready hook (record-39).
+  onAttach: (server) => {
+    grpcServerAttachWatch.added(server);
+  },
+});

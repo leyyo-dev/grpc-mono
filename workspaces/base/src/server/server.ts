@@ -59,6 +59,7 @@ import { grpcHealth } from './health.ts';
 import { grpcReflection } from './reflection.ts';
 import { grpcValidation } from './validation.ts';
 import { unsecuredMethods } from './unsecured-methods.ts';
+import { grpcServerAttachWatch } from './attach-watch.ts';
 import {
   GrpcServerProvider,
   type GrpcAddress,
@@ -1297,30 +1298,45 @@ testResets.register('leyyo.grpc.server', async () => {
  * ready, and the server listens once every check of the start passed (`@OnServe`). It closes when
  * startup rolls back or the application drains. The health
  * service answers from `healthChecks` of `@leyyo/core` and `grpcMetrics` measures the calls
- * through `metricFactory`; both report once the application plugs in its infra package.
+ * through `metricFactory`; both report once the application plugs in its infra package. A server
+ * attached after `start` ran (inside a ready hook that runs after it, or while the application
+ * runs) joins the same way as it is attached (record-39).
  */
 @Injectable()
 export class GrpcServerHost {
   private _needsClose = false;
+  /** Whether the start still goes on (`listen` has not run): a late one listens there. */
+  private _isStarting = true;
 
   /**
    * Mounts the controllers of the application this host runs in (those of its container, not every
-   * controller of the process), so the checks of the start see them.
+   * controller of the process), so the checks of the start see them. From here to the close a
+   * server joins as it is attached (record-39).
    */
   @OnReady()
   start(): void {
+    this._isStarting = true;
     this._needsClose = grpcServer.mount({ container: containerOf(this) }) !== undefined;
+    // The area holds one server: the watch is told only when none was attached in time.
+    grpcServerAttachWatch.watch((s) => {
+      this._startLate(s);
+    });
   }
 
-  /** Starts listening, once every check of the start passed. */
+  /**
+   * Starts listening, once every check of the start passed; a server attached during the start
+   * (after `start`) listens here too, and one that cannot fails the start as one attached in time.
+   */
   @OnServe()
   async listen(): Promise<void> {
     await grpcServer.listen();
+    this._isStarting = false;
   }
 
-  /** Waits for the running calls and closes the server. */
+  /** Ends the watch, then waits for the running calls and closes the server. */
   @OnDrain()
   async stop(call?: HookCall): Promise<void> {
+    grpcServerAttachWatch.unwatch();
     if (!this._needsClose) {
       return;
     }
@@ -1332,5 +1348,24 @@ export class GrpcServerHost {
   @OnShutdown()
   async rollback(call: HookCall): Promise<void> {
     await this.stop(call);
+  }
+  /**
+   * Brings a server attached after `start` into the lifecycle, in the attach itself: it is mounted
+   * with the health and reflection services of its setup (the application has no controllers, or
+   * `start` had refused them without a server); what the mount refuses reaches the caller of
+   * `attach()`. During the start it listens in `listen`; after it, at once, a failure logged as an
+   * error.
+   */
+  private _startLate(server: GrpcServerProvider): void {
+    this._needsClose = grpcServer.mount({ container: containerOf(this) }) !== undefined;
+    if (this._isStarting) {
+      return;
+    }
+    grpcServer.listen().catch((e: unknown) => {
+      log.error('A gRPC server attached after the start failed to listen', e, {
+        server: server.name,
+        provider: server.tech,
+      });
+    });
   }
 }

@@ -85,6 +85,14 @@ number (`1.5`, `NaN`, a text that is no integer) is `IntegerInvalidError` (400,
 Providers run the shared tests of `@leyyo/grpc-testing` (`grpcSuite`). The design is in
 `docs/design.md` of the repository.
 
+Attach the server before the application starts, or in a bootstrap hook: the host mounts at
+`ready` and finds it. A server attached later (inside a ready hook that runs after the host's, or
+while the application runs) joins as it is attached: it is mounted with the host's container and
+listens at `serve`, or at once when the application already runs (a failure then is logged as an
+error; during the start it fails the start). Such an application has no `@GrpcController`
+classes, so the server answers the health service, and reflection when it is on: with controllers
+and no server the start had already failed (`leyyo.grpc.no-server`).
+
 ## Methods without security
 
 Every gRPC method says who may call it: a security middleware (a decorator of `@leyyo/security`

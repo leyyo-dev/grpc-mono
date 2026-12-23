@@ -371,11 +371,16 @@ ConnectServerProvider.create().grpc({ port: 50052, reflection: true }).attach();
 
 - Readiness on the gRPC port is the same report as on HTTP, with nothing to wire.
 - A controller of its own for the health service wins over the built-in one.
+- A server attached late still answers (2026-12-23, record-39): a service without gRPC
+  controllers that attaches its server only for the `grpc:` probes, inside a ready hook after the
+  host's or while it runs, used to get no port, silently. The host now mounts it in the attach,
+  listens at `serve` (at once when the application already runs) and closes it at the drain; one
+  that cannot listen during the start fails the start with its own error.
 
 **Why it is shaped this way.** Reflection is off by default because it shows the whole schema to
 whoever reaches the port.
 
-**grpc-u31**
+**grpc-u31** grpc-t194 … grpc-t199
 
 ## A pool of typed clients, also by contract
 

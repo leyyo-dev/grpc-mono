@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.40 (2026-12-23)
+
+a provider attached after the host mounted joins (ws, grpc) or is refused with a named error (api-doc) (record-39)
+
 ## 2.0.39 (2026-12-17)
 
 Same bodiless-answer fix in the gRPC client

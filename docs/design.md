@@ -280,6 +280,43 @@ global container) on `@OnReady` and starts listening; on `@OnDrain` it
 stops taking calls and waits for the running ones (grpc-js `tryShutdown`, Connect closing its
 HTTP/2 sessions), then forces the rest closed.
 
+### A server attached after the host mounted (2026-12-23, record-39)
+
+Decided by the agent that did the todo item, not by the user yet.
+
+`GrpcServerHost` has no bootstrap hook: it mounts at `ready` and listens at `serve`, so a server
+attached in any bootstrap hook, or in a ready hook that says `before: [GrpcServerHost]`, is found
+(grpc-t194, grpc-t198). The trap of record-39 was one stage later: a server attached after the
+host's ready hook (inside a ready hook that runs after it, or while the application runs) was
+never mounted and never listened, without a word. It only happens to an application without
+`@GrpcController` classes (a server of the health service, and of reflection, alone): with
+controllers and no server the host's mount had already refused the start (`leyyo.grpc.no-server`).
+
+1. **It joins, it is not refused.** Nothing was handed to another provider that a late one would
+   miss: the application has no controllers, and the health and reflection services are added by
+   the mount it gets. A refusal would only move the attach line of a working setup.
+2. **The watch.** `onAttach` of the area (`provider.defineArea`) tells `grpcServerAttachWatch`
+   (`src/server/attach-watch.ts`, internal), watched from the host's ready hook until its stop,
+   forgotten by `testResets`. The area holds one server, so the watch is told only when none was
+   attached in time: one mount and one listen, never two (grpc-t198).
+3. **`_startLate`** runs in the attach: `grpcServer.mount` with the host's container; what it
+   refuses reaches the caller of `attach()`, and the provider stays in the pool, as the core says
+   of a throwing `onAttach`.
+4. **The listen keeps its stage.** During the start a late server listens in the host's `serve`
+   hook, by the others' rule (no call before the checks of the start passed), and one that cannot
+   listen fails the start there with its own error (grpc-t196). So there is no `connectLate` at
+   `ready` and `verify`, which the MQTT broker host needs: nothing of a late server runs before
+   `serve`. After `serve` it listens at once; a failure is logged as an error (`A gRPC server
+attached after the start failed to listen`, grpc-t197) and `grpcServer.listen()` may be called
+   again.
+5. **No health check of its own.** The host registers none for a server attached in time either:
+   the server answers `grpc.health.v1.Health` from `healthChecks` of the core.
+6. **Not covered.** `grpcServer.lazy(...)` after the mount is still refused
+   (`leyyo.grpc.lazy-after-start`), and a controller class defined after the start is not served.
+   The `grpc-client` area has no such trap: the bootstrap hook of `GrpcClientHost` only checks
+   the setups (clients without a provider stop the start, `leyyo.grpc.client.no-provider`) and
+   opens nothing an attach could miss (not changed here; read, not tested).
+
 ## Tests
 
 `grpcSuite` of `@leyyo/grpc-testing` runs on a real port: the server provider serves the suite's
