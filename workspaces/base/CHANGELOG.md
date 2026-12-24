@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.60 (2026-12-24)
+
+eslint: the key of a developer warning is checked while writing (leyyo/developer-warning-key)
+
 ## 2.0.59 (2026-12-23)
 
 tests: the suite passes against the built packages (test:dist); internals read from the source only
