@@ -84,7 +84,7 @@ export interface GrpcRpc {
 const SERVICE_NAME = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9]*$/;
 
 const apiDef = builtin('leyyo.grpc.GrpcApi', () =>
-  registry.define<GrpcApiSpec>({
+  registry.define<GrpcApiSpec, 'class'>({
     fqn: 'leyyo.grpc.GrpcApi',
     targets: ['class'],
     contexts: GRPC_CONTEXTS,
