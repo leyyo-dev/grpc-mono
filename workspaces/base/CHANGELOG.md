@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.63 (2026-12-25)
+
+the check of unsecured handlers asks every class, whatever its name or its file; the exception for leyyo.* is gone
+
 ## 2.0.62 (2026-12-25)
 
 grpc: deadlines, streams and errors hold; outgoing calls end with the call

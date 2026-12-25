@@ -13,7 +13,6 @@ import {
   WarningSettings,
 } from '@leyyo/core';
 import { GrpcServerConfig } from '../config/grpc-server.config.ts';
-import { classOrigin } from './class-origin.ts';
 
 /** A served method as `unsecuredMethods.check` looks at it. */
 interface CheckedMethod {
@@ -36,15 +35,14 @@ const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
  * no decorator tagged `opens-security` (`@Public` of `@leyyo/security`) on its method or its
  * class, is a `DeveloperWarning` (`leyyo.grpc.method.unsecured`), also written to `.TODO.md` on a
  * developer machine. In production and staging it is closed too: every call answers `INTERNAL`
- * with a developer error. The methods of Leyyo's own controllers (`classOrigin`)
- * are not checked. `@Suppress(key, reason)` on the controller or the handler, or `suppress` of
+ * with a developer error. `@Suppress(key, reason)` on the controller or the handler, or `suppress` of
  * `WarningSettings`, silences the warning and keeps the method open.
  */
 interface UnsecuredMethods {
   /**
    * Checks a method and warns when it has no security.
    * @returns The developer error to close it with; `undefined` when it runs (it has security, is
-   * `@Public`, is Leyyo's own, the warning is silenced, or `shouldClose` is off).
+   * `@Public`, the warning is silenced, or `shouldClose` is off).
    */
   check(method: CheckedMethod): DeveloperError | undefined;
   /**
@@ -64,9 +62,6 @@ class UnsecuredMethodsImpl implements UnsecuredMethods {
     }
     const opens = registry.decoratorsOf(cls, { tags: ['opens-security'] });
     if (opens.some((e) => e.member === undefined || e.member === member)) {
-      return undefined;
-    }
-    if (classOrigin.isOfLeyyo(cls)) {
       return undefined;
     }
     const where = `${cls.name}.${member}`;

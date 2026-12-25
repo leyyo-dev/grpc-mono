@@ -69,7 +69,7 @@ afterEach(async () => {
 /** Mounts the controllers on grpc-js under `env` and gives a client of the suite's service. */
 async function serve(
   env: Record<string, string>,
-  controllers: (new () => unknown)[] = [ShopGrpc, StockGrpc, ProbeGrpc],
+  controllers: (new () => unknown)[] = [ShopGrpc, StockGrpc],
 ): Promise<GrpcClient<typeof SuiteService>> {
   await grpcServer.close();
   await testResets.$testRun();
@@ -129,7 +129,7 @@ describe('methods without security', () => {
     }
   });
 
-  test('[grpc-t145] in production and staging it answers INTERNAL with a developer error; security, @Public and a Leyyo controller keep it open', async () => {
+  test('[grpc-t145] in production and staging it answers INTERNAL with a developer error; security and @Public keep it open', async () => {
     for (const env of [{ DEPLOY_ENV: 'production' }, { NODE_ENV: 'staging' }]) {
       const client = await serve(env);
       await assert.rejects(client.call('trace', {}), (e: unknown) => {
@@ -138,7 +138,6 @@ describe('methods without security', () => {
       });
       testMatch.like(await client.call('getOrder', { orderId: 7n }), { id: 7n });
       testMatch.like(await client.call('wait', { ms: 0 }), { wasAborted: false });
-      testMatch.like(await client.callClientStream('sum', none()), { sku: 'ok' });
     }
   });
 
@@ -152,11 +151,11 @@ describe('methods without security', () => {
     testMatch.like(await client.call('trace', {}), { method: 'open' });
   });
 
-  test('[grpc-t215] a controller of the application named leyyo.* is checked too; one of a package is not', async () => {
+  test('[grpc-t215] a controller named leyyo.* is checked as any other, one below a package.json of Leyyo too', async () => {
     const targets = warned();
     const client = await serve({ DEPLOY_ENV: 'production' }, [NamedGrpc, ProbeGrpc]);
-    testMatch.same(targets(), ['NamedGrpc.trace']);
+    testMatch.same(targets(), ['NamedGrpc.trace', 'ProbeGrpc.sum']);
     await assert.rejects(client.call('trace', {}), /Internal error/);
-    testMatch.like(await client.callClientStream('sum', none()), { sku: 'ok' });
+    await assert.rejects(client.callClientStream('sum', none()), /Internal error/);
   });
 });

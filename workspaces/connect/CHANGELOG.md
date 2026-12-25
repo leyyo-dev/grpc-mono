@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.44 (2026-12-25)
+
+the check of unsecured handlers asks every class, whatever its name or its file; the exception for leyyo.* is gone
+
 ## 2.0.43 (2026-12-25)
 
 raise the ranges of packages whose newer names are imported

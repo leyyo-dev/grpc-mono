@@ -46,7 +46,6 @@ import {
   timeLimits,
 } from '@leyyo/core';
 import { CallerWatch, type RunningCall } from './caller-watch.ts';
-import { classOrigin } from './class-origin.ts';
 import { isIP } from 'node:net';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import { grpcMetrics } from '../metrics.ts';
@@ -211,16 +210,9 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
  * or `@GrpcController(OrderApi)` with a code-first contract it extends, whose `@Rpc` methods it
  * overrides and whose handlers take and give DTOs. Controllers are injectable.
  */
-export const GrpcController = controllerDef.factory((service: DescService | AnyClass) => {
-  const decorate = controllerDef.decorate(service);
-  const decorateFrom: typeof decorate = (value, context) => {
-    if (typeof value === 'function') {
-      classOrigin.record(value, decorateFrom);
-    }
-    decorate(value, context);
-  };
-  return decorateFrom;
-});
+export const GrpcController = controllerDef.factory((service: DescService | AnyClass) =>
+  controllerDef.decorate(service),
+);
 
 /**
  * Serves a method of the controller's service, by its name in the generated service
