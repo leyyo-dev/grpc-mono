@@ -21,6 +21,12 @@ export interface GrpcInbound {
   /** Aborted when the client cancels or the deadline passes. */
   readonly signal: AbortSignal;
   /**
+   * Whether `signal` aborted because the server cut the call itself, past the drain time of its
+   * stop: the outgoing calls of the handler are not ended then, as they are for a caller that left.
+   * Left out, every abort is the caller's.
+   */
+  readonly isServerCut?: () => boolean;
+  /**
    * Whether the call's W3C `baggage` metadata is read into its context; left out, the gRPC
    * server's `isBaggageTrusted`, and without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
    * decides (none by default). A transport on another port sets its own (gRPC-Web on the HTTP

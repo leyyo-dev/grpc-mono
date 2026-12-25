@@ -120,6 +120,9 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
     });
   }
 
+  /** Whether a stop past its drain time cut the running calls. */
+  private _isForced = false;
+
   /** Serves the methods of the route. */
   addService(route: GrpcServiceRoute): void {
     const implementation = connectServices.implement(route);
@@ -141,6 +144,7 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
         // given `contextValues` sets; no header can change it.
         contextValues: (request) => {
           const values = this._options.contextValues?.(request) ?? createContextValues();
+          values.set(connectServices.serverCutKey, () => this._isForced);
           const peer = request.socket.remoteAddress;
           return peer === undefined ? values : values.set(connectServices.peerKey, peer);
         },
@@ -173,6 +177,7 @@ export class ConnectServerProvider extends GrpcServerProvider<Http2Server> {
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => {
+          this._isForced = true;
           for (const session of this._sessions) {
             session.destroy();
           }

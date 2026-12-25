@@ -6,6 +6,7 @@ import {
   grpcStatus,
   type GrpcCallRequest,
   type GrpcChannel,
+  type GrpcChannelOptions,
   type GrpcClientSetupOptions,
   type GrpcFailure,
   type GrpcReply,
@@ -47,14 +48,60 @@ export class GrpcJsClientSetup extends GrpcClientSetup<
 /** A writable side of a grpc-js call: client-streaming or bidi. */
 type Outgoing = ClientWritableStream<Message> | ClientDuplexStream<Message, Message>;
 
-/** The failure of a grpc-js error: its status, its message and the details of its trailer. */
-function failureOf(error: Partial<ServiceError> | null | undefined): GrpcFailure {
+/**
+ * How grpc-js words an `UNAVAILABLE` of a call the server surely never processed: no connection
+ * was made, or the stream was refused (`REFUSED_STREAM`: not processed, RFC 9113). It has no other
+ * mark; a text that changes costs a retry, never a second write.
+ */
+const UNSENT = /^(No connection established|Name resolution failed|Stream refused by server)/;
+
+/**
+ * How grpc-js words, by its code, a call that ended without a status because its stream or its
+ * connection did (a dropped connection it sees itself is `UNAVAILABLE` already).
+ */
+const LOST: ReadonlyMap<number, RegExp> = new Map([
+  [1, /^Call cancelled$/],
+  [
+    13,
+    /^Received RST_STREAM with code (0 \(Call ended without gRPC status\)|\d+ triggered by internal client error: Session closed)/,
+  ],
+]);
+
+/** What the driver knows of a call besides its error. */
+interface CallState {
+  /** The caller's signal: it alone cancels a call. */
+  readonly signal: AbortSignal | undefined;
+  /** Whether the server's headers came, so the status may be the server's own. */
+  isAnswered: boolean;
+}
+
+/** The state of a call that is about to be made. */
+function stateOf(request: GrpcCallRequest): CallState {
+  return { signal: request.signal, isAnswered: false };
+}
+
+/**
+ * The failure of a grpc-js error: its status, its message and the details of its trailer. A call
+ * that was lost while its caller still waited is `UNAVAILABLE`, not cancelled.
+ */
+function failureOf(error: Partial<ServiceError> | null | undefined, state: CallState): GrpcFailure {
   const [bin] = error?.metadata?.get('grpc-status-details-bin') ?? [];
-  return grpcStatus.fromStatusBin(
+  const failure = grpcStatus.fromStatusBin(
     error?.code ?? 13,
     error?.details ?? 'no answer',
     bin instanceof Buffer ? viewOf(bin) : undefined,
   );
+  // A status of grpc-js itself has no metadata; one the server sent has none only after headers.
+  const isLocal = !state.isAnswered && Object.keys(error?.metadata?.getMap() ?? {}).length === 0;
+  if (!isLocal) {
+    return failure;
+  }
+  if (failure.code === 14 && UNSENT.test(failure.message)) {
+    return { ...failure, isUnsent: true };
+  }
+  const isLost =
+    state.signal?.aborted !== true && LOST.get(failure.code)?.test(failure.message) === true;
+  return isLost ? { ...failure, code: 14 } : failure;
 }
 
 /** What the source of a streaming call threw, kept for its caller. */
@@ -144,13 +191,16 @@ class ReadStream implements GrpcStream {
   failure: GrpcFailure | undefined;
   private readonly _open: () =>
     ClientReadableStream<Message> | ClientDuplexStream<Message, Message>;
+  private readonly _state: CallState;
   private readonly _source: SourceFailure | undefined;
 
   constructor(
     open: () => ClientReadableStream<Message> | ClientDuplexStream<Message, Message>,
+    state: CallState,
     source?: SourceFailure,
   ) {
     this._open = open;
+    this._state = state;
     this._source = source;
   }
 
@@ -164,7 +214,7 @@ class ReadStream implements GrpcStream {
       isDone = true;
     } catch (e) {
       isDone = true;
-      this.failure = failureOf(e as Partial<ServiceError>);
+      this.failure = failureOf(e as Partial<ServiceError>, this._state);
     } finally {
       if (!isDone) {
         // The cancel ends the call with an error nobody reads any more.
@@ -205,6 +255,7 @@ class GrpcJsChannel implements GrpcChannel {
   }
 
   unary(method: DescMethod, message: Message, request: GrpcCallRequest): Promise<GrpcReply> {
+    const state = stateOf(request);
     return new Promise((resolve) => {
       const call = this._client.makeUnaryRequest<Message, Message>(
         pathOf(method),
@@ -213,15 +264,16 @@ class GrpcJsChannel implements GrpcChannel {
         message,
         metadataOf(request),
         optionsOf(request),
-        replyTo(resolve),
+        replyTo(resolve, state),
       );
-      cancelOn(request, call);
+      follow(state, call);
     });
   }
 
   serverStream(method: DescMethod, message: Message, request: GrpcCallRequest): GrpcStream {
     // Fixed now, not when the iteration opens the call.
     const options = optionsOf(request);
+    const state = stateOf(request);
     return new ReadStream(() => {
       const call = this._client.makeServerStreamRequest<Message, Message>(
         pathOf(method),
@@ -231,9 +283,9 @@ class GrpcJsChannel implements GrpcChannel {
         metadataOf(request),
         options,
       );
-      cancelOn(request, call);
+      follow(state, call);
       return call;
-    });
+    }, state);
   }
 
   async clientStream(
@@ -242,6 +294,7 @@ class GrpcJsChannel implements GrpcChannel {
     request: GrpcCallRequest,
   ): Promise<GrpcReply> {
     const source: SourceFailure = { isFailed: false, error: undefined };
+    const state = stateOf(request);
     const reply = await new Promise<GrpcReply>((resolve) => {
       const call = this._client.makeClientStreamRequest<Message, Message>(
         pathOf(method),
@@ -249,9 +302,9 @@ class GrpcJsChannel implements GrpcChannel {
         deserializerOf(method),
         metadataOf(request),
         optionsOf(request),
-        replyTo(resolve),
+        replyTo(resolve, state),
       );
-      cancelOn(request, call);
+      follow(state, call);
       void pump(call, messages, source);
     });
     if (source.isFailed) {
@@ -268,19 +321,24 @@ class GrpcJsChannel implements GrpcChannel {
   ): GrpcStream {
     // Fixed now, not when the iteration opens the call.
     const options = optionsOf(request);
+    const state = stateOf(request);
     const source: SourceFailure = { isFailed: false, error: undefined };
-    return new ReadStream(() => {
-      const call = this._client.makeBidiStreamRequest<Message, Message>(
-        pathOf(method),
-        serializerOf(method),
-        deserializerOf(method),
-        metadataOf(request),
-        options,
-      );
-      cancelOn(request, call);
-      void pump(call, messages, source);
-      return call;
-    }, source);
+    return new ReadStream(
+      () => {
+        const call = this._client.makeBidiStreamRequest<Message, Message>(
+          pathOf(method),
+          serializerOf(method),
+          deserializerOf(method),
+          metadataOf(request),
+          options,
+        );
+        follow(state, call);
+        void pump(call, messages, source);
+        return call;
+      },
+      state,
+      source,
+    );
   }
 
   close(): void {
@@ -320,25 +378,29 @@ function optionsOf(request: GrpcCallRequest): CallOptions {
 /** Resolves a call that answers once with its answer or its failure. */
 function replyTo(
   resolve: (reply: GrpcReply) => void,
+  state: CallState,
 ): (error: ServiceError | null, value?: Message) => void {
   return (error, value) => {
     resolve(
       error === null && value !== undefined
         ? { ok: true, message: value }
-        : { ok: false, failure: failureOf(error) },
+        : { ok: false, failure: failureOf(error, state) },
     );
   };
 }
 
 /**
- * Cancels the call when the caller's signal aborts, at once when it already has; the listener is
+ * Notes in `state` that the server answers, and cancels the call when the caller's signal aborts, at once when it already has; the listener is
  * removed when the call ends (its `status`), so a long-lived signal keeps no ended call.
  */
-function cancelOn(
-  request: GrpcCallRequest,
-  call: { cancel(): void; once(event: 'status', listener: () => void): unknown },
+function follow(
+  state: CallState,
+  call: { cancel(): void; once(event: 'metadata' | 'status', listener: () => void): unknown },
 ): void {
-  const { signal } = request;
+  call.once('metadata', () => {
+    state.isAnswered = true;
+  });
+  const { signal } = state;
   if (signal === undefined) {
     return;
   }
@@ -377,7 +439,9 @@ export class GrpcJsClientProvider extends GrpcClientProvider<undefined> {
   }
 
   /** A grpc-js client of `target`: plaintext without `tls`, else TLS. */
-  open(target: string, tls?: GrpcTls | true): GrpcChannel {
-    return new GrpcJsChannel(target, this._options, tls);
+  open(target: string, tls?: GrpcTls | true, options?: GrpcChannelOptions): GrpcChannel {
+    const { keepAliveMs = 0 } = options ?? {};
+    const keepAlive = keepAliveMs > 0 ? { 'grpc.keepalive_time_ms': keepAliveMs } : {};
+    return new GrpcJsChannel(target, { ...keepAlive, ...this._options }, tls);
   }
 }

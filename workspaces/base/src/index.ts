@@ -37,6 +37,7 @@ export {
   grpcServer,
   type GrpcCall,
 } from './server/server.ts';
+export { GrpcCallerGoneError } from './server/grpc-caller-gone.error.ts';
 export { grpcCall, type GrpcCallFields } from './server/grpc-call.ctx.ts';
 export {
   GrpcErrorFilter,
@@ -78,6 +79,7 @@ export {
   type DurationThreshold,
   type GrpcCallRequest,
   type GrpcChannel,
+  type GrpcChannelOptions,
   type GrpcClientOptions,
   type GrpcClientSetupOptions,
   type GrpcReply,

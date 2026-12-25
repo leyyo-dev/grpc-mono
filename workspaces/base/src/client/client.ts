@@ -25,7 +25,7 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { circuits, type Circuit } from '@leyyo/util-circuit';
-import { remoteServices, type RemoteServiceDef } from '@leyyo/util-remote';
+import { remoteServices, type RemoteServiceDef, type TokenProvider } from '@leyyo/util-remote';
 import { retryTool } from '@leyyo/util-retry';
 import { rpcsOf } from '../contract/grpc-api.ts';
 import { grpcContract, type GrpcContractView } from '../contract/grpc-contract.ts';
@@ -39,6 +39,7 @@ import {
   type MessageInitShape,
   type MessageShape,
 } from '@bufbuild/protobuf';
+import { MethodOptions_IdempotencyLevel } from '@bufbuild/protobuf/wkt';
 import { GRPC_INBOUND } from '../wire/inbound.ts';
 import { grpcStatus, type GrpcFailure } from '../wire/status.ts';
 import type { GrpcStream } from '../wire/stream.ts';
@@ -48,6 +49,7 @@ import { GrpcClientTimeoutError } from './errors/grpc-client-timeout.error.ts';
 import { GrpcClientUpstreamError } from './errors/grpc-client-upstream.error.ts';
 import { GrpcAudienceItems, type GrpcAudience } from './grpc-audience.ts';
 import {
+  checkKeepAlive,
   checkThreshold,
   checkTimeout,
   GrpcClientProvider,
@@ -57,6 +59,14 @@ import {
 } from './provider.ts';
 
 const log = logger.named('leyyo.grpc.GrpcClient');
+
+/** The default `keepAliveMs` of an `internal` client. */
+const INTERNAL_KEEP_ALIVE_MS = 30_000;
+/**
+ * The default `keepAliveMs` of an `external` client: gRPC's own servers answer pings more often
+ * than every 5 minutes with `ENHANCE_YOUR_CALM` and close the connection.
+ */
+const EXTERNAL_KEEP_ALIVE_MS = 360_000;
 
 /** Metadata keys that carry credentials, for the report to the transport policy. */
 const CREDENTIAL_KEY = /auth|token|key|secret|password|cookie/i;
@@ -75,6 +85,13 @@ export interface GrpcClientConfig {
    * (`.contract(...)`, or a service generated from one), `external` otherwise.
    */
   readonly audience?: GrpcAudience;
+  /**
+   * How long the connection may be silent while calls run before it is pinged, in milliseconds, so
+   * a connection that died without a word is replaced instead of failing every call; the
+   * provider's, else 30 s for an `internal` audience and 6 min for an `external` one (gRPC servers
+   * outside Leyyo refuse pings more often than every 5 min). `0` sends none.
+   */
+  readonly keepAliveMs?: number;
   /**
    * Sends the correlation id of the active context; by default for an `internal` audience only.
    */
@@ -127,8 +144,10 @@ export interface GrpcClientConfig {
    * - its token, sent as `authorization: Bearer ...` metadata on every call that carries no
    *   `authorization` of its own; a stream asks for it when its iteration starts;
    * - `retry`: a unary call that could not reach the server (`GrpcClientNetworkError`) is tried
-   *   again, each try with a deadline of its own; a call that timed out or was answered is not
-   *   (it may have been done), and streams go once;
+   *   again, each try with a deadline of its own: a method declared `NO_SIDE_EFFECTS` or
+   *   `IDEMPOTENT` (`idempotency_level` of the `.proto`), or a call given `isIdempotent`, always,
+   *   any other only when it was surely never processed (no connection, a refused stream). A call
+   *   that timed out or was answered is not (it may have been done), and streams go once;
    * - `circuit`, one per service named after its FQN whatever client or transport calls it: it
    *   counts the unary and client-streaming calls that could not reach the server or timed out, and
    *   while it is open such a call fails with `CircuitOpenError` without being sent. Server and
@@ -146,6 +165,11 @@ export interface GrpcCallOptions {
    * call, it is never later than that call's deadline.
    */
   readonly timeoutMs?: number;
+  /**
+   * Whether the call may be sent twice, for the `retry` of the client's `@RemoteService`; as the
+   * method's `idempotency_level` says by default.
+   */
+  readonly isIdempotent?: boolean;
   /** The thresholds of this call; the client's, else the provider's. */
   readonly durationThreshold?: DurationThreshold;
   /**
@@ -179,6 +203,8 @@ interface Prepared {
   readonly threshold: DurationThreshold | undefined;
   /** The metadata of `request`, to add the token of the service to. */
   readonly metadata: Record<string, string>;
+  /** The token of the service, once the metadata carries it. */
+  token?: string;
 }
 
 /** What the requests of a client-streaming or bidi call threw, so the call fails with it. */
@@ -446,6 +472,10 @@ export class GrpcClient<S extends DescService = DescService> {
   ): Promise<OutputOf<S, K>> {
     // Checked once, before the circuit and the tries: a wrong name or option is no failed call.
     let prepared: Prepared | undefined = this._prepare(name, 'unary', options);
+    const isIdempotent =
+      options.isIdempotent ??
+      prepared.method.idempotency !== MethodOptions_IdempotencyLevel.IDEMPOTENCY_UNKNOWN;
+    let isUnsent = false;
     const attempt = async (): Promise<OutputOf<S, K>> => {
       const call = prepared ?? this._prepare(name, 'unary', options);
       prepared = undefined;
@@ -459,6 +489,7 @@ export class GrpcClient<S extends DescService = DescService> {
       if (reply.ok) {
         return this._answerOf(reply.message);
       }
+      isUnsent = reply.failure.isUnsent === true;
       throw this._errorOf(reply.failure, call, duration);
     };
     const circuit = this._circuitOf();
@@ -469,8 +500,9 @@ export class GrpcClient<S extends DescService = DescService> {
     }
     return retryTool.run(once, {
       ...retry,
-      // Only a server that could not be reached: an answered or timed-out call may have been done.
-      isRetryable: (e) => e instanceof GrpcClientNetworkError,
+      // An answered or timed-out call may have been done, and so may one whose connection was
+      // lost: that one goes again only when doing it twice does no harm.
+      isRetryable: (e) => e instanceof GrpcClientNetworkError && (isIdempotent || isUnsent),
       signal: options.signal,
     });
   }
@@ -505,11 +537,22 @@ export class GrpcClient<S extends DescService = DescService> {
     if (provide === undefined || call.metadata['authorization'] !== undefined) {
       return;
     }
-    const token = await provide();
+    const token = await (isRefusable(provide)
+      ? provide({ timeoutMs: call.request.timeoutMs })
+      : provide());
     if (token !== undefined && token !== '') {
       const authorization = `Bearer ${token}`;
       checkMetadataValues({ authorization }, call.path, this.target);
       call.metadata['authorization'] = authorization;
+      call.token = token;
+    }
+  }
+
+  /** Tells the token provider of a token the server refused (`UNAUTHENTICATED`). */
+  private _noteRefusal(failure: GrpcFailure, call: Prepared): void {
+    const provide = this._remoteService?.token;
+    if (failure.code === 16 && call.token !== undefined && provide && isRefusable(provide)) {
+      provide.refuse(call.token);
     }
   }
 
@@ -698,8 +741,12 @@ export class GrpcClient<S extends DescService = DescService> {
     checkMetadataValues(metadata, path, this.target);
     clientEndpoints.of(this, sender.tech).get(method.name)?.();
     const tls = this._config.tls;
-    this._channel ??=
-      tls === undefined || tls === false ? sender.open(this.target) : sender.open(this.target, tls);
+    this._channel ??= sender.open(this.target, tls === false ? undefined : tls, {
+      keepAliveMs:
+        this._config.keepAliveMs ??
+        sender.keepAliveMs ??
+        (isInternal ? INTERNAL_KEEP_ALIVE_MS : EXTERNAL_KEEP_ALIVE_MS),
+    });
     return {
       method,
       channel: this._channel,
@@ -799,6 +846,7 @@ export class GrpcClient<S extends DescService = DescService> {
    * a known class into another one.
    */
   private _errorOf(failure: GrpcFailure, call: Prepared, duration: CallDuration): BaseError {
+    this._noteRefusal(failure, call);
     const known = grpcStatus.errorOf(failure);
     const status = grpcStatus.statusOf(failure.code);
     // The address of the server and the call's duration under `$internal` of `@leyyo/core`: this
@@ -845,6 +893,20 @@ export class GrpcClient<S extends DescService = DescService> {
     }
     return new ErrorClass(failure.message, params);
   }
+}
+
+/**
+ * A token provider that takes the time limit of the call and hears of a refused token
+ * (`RefusableTokenProvider` of `@leyyo/http`, which this package does not depend on).
+ */
+interface RefusableTokenProvider {
+  (call: { readonly timeoutMs?: number | undefined }): ReturnType<TokenProvider>;
+  refuse(token: string): void;
+}
+
+/** Whether a token provider can be told more; one of an older `@leyyo/http` cannot. */
+function isRefusable(provide: TokenProvider): provide is RefusableTokenProvider & TokenProvider {
+  return 'refuse' in provide && typeof provide.refuse === 'function';
 }
 
 /** Whether a gRPC status is a refusal of authentication or authorization. */
@@ -1049,6 +1111,7 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
     }
     checkTimeout(config.timeoutMs);
     checkThreshold(config.durationThreshold);
+    checkKeepAlive(config.keepAliveMs);
     checkMetadata(config.metadata);
     if (typeof config.tls === 'object') {
       grpcTlsTool.check(config.tls, 'client');

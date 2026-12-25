@@ -70,7 +70,17 @@ call, and it is cancelled with it; the deadline is fixed when the call is made, 
 iterated later keeps it (grpc-t68, grpc-t59). The time the caller still waits is the call's deadline in
 `callDeadline` of `@leyyo/core`, as server-mono reads `Request-Timeout` for HTTP: its gRPC deadline,
 or a shorter `request-timeout` of its metadata; the handler's signal and every call it makes
-(HTTP, gRPC) end with it (grpc-t189). A gRPC call made inside any call with a deadline (an HTTP
+(HTTP, gRPC) end with it (grpc-t189). The handler's `ctx.signal`, which its outgoing calls without a
+signal of their own take (`callSignal` of `@leyyo/core`: an `HttpClient` of `@leyyo/http`), aborts
+with `CallDeadlineError` at that deadline and with `GrpcCallerGoneError` when the client cancels or
+its connection is lost, never because the server stops: past `drainTimeoutMs` the server cuts the
+calls still running (`GRPC_CALL.signal` aborts, as before), but an HTTP call in flight goes on until
+it answers or the process ends, so a deploy does not cut a payment. A server stream is stopped
+between two messages then, which still aborts its `ctx.signal`; a gRPC call the handler makes follows
+`GRPC_CALL.signal`, so it is cut then too. A provider of your own says that it cut a call itself with
+`isServerCut` of `GrpcInbound` (grpc-t221 to grpc-t225).
+**Behaviour change (2026-12-25):** before, `ctx.signal` did not follow the caller, so an HTTP call
+ran on after the client had cancelled. A gRPC call made inside any call with a deadline (an HTTP
 call with `Request-Timeout`) never passes it either (grpc-t190). A failed call throws the error the service answered when the client is
 `internal`, its class is known here and it fits the gRPC status, else the error of the status (see
 "The audience of a client"); a client or bidi
@@ -104,8 +114,14 @@ production) such a method is closed: every call answers `INTERNAL` with a develo
 (`leyyo.grpc.unsecured-method`, hidden from the client) and the log names it.
 `GRPC_SERVER_SHOULD_CLOSE_UNSECURED_HANDLERS=false` (on by default) keeps it open there too, with
 the warning only; `@Suppress('leyyo.grpc.method.unsecured', reason)` on the handler silences the
-warning and keeps it open. Leyyo's own controllers (an FQN starting with `leyyo.`) are not
-checked.
+warning and keeps it open. The controllers of Leyyo's packages are not checked.
+
+**Behaviour change (2026-12-25):** Leyyo's own controller is told by its package, the
+package.json named `@leyyo/...` above the file that writes
+`@GrpcController`, no longer by its name alone: one of the application whose FQN starts with `leyyo.` is
+checked as any other, so it is closed in production without security or `@Public` (grpc-t215, grpc-t216).
+When the file cannot be told or is one bundle of the application, it counts as the application's
+(grpc-t217).
 
 ## Breaking: default port 50052
 
@@ -314,10 +330,34 @@ GrpcClient.create('stock').contract(StockApi).options({ remoteService: StockServ
   the service's unless the client or the call gives its own (grpc-t191).
 - The token goes as `authorization: Bearer ...` metadata on every call that carries no
   `authorization` of its own; a stream asks for it when its iteration starts.
+  **Behaviour change (2026-12-25):** a provider with a `refuse` method (`oidcClientCredentials` and
+  `oidcTokenExchange` of an `@leyyo/http` that has `RefusableTokenProvider`) is given the call's
+  `timeoutMs`, and is told of a token the server answered with `UNAUTHENTICATED`, so the next call gets a
+  new one; the call itself fails as before (grpc-t219). Another provider is called as before (grpc-t220).
 - `retry` tries a unary call again only when the server could not be reached
   (`GrpcClientNetworkError`), each try with a deadline of its own, all of them inside the deadline
   of the call it is made in. A call that timed out or was answered is never tried again: it may
   have been done. Streams go once (grpc-t192).
+- A lost connection looks the same to the client whether the server did the call or not, so such a
+  call is tried again only when doing it twice does no harm: the method says
+  `option idempotency_level = NO_SIDE_EFFECTS;` (or `IDEMPOTENT`) in its `.proto`, or the call is
+  given `{ isIdempotent: true }`. Any other method goes again only when the driver knows that the
+  server never processed it: no connection was made, or the stream was refused (grpc-t203,
+  grpc-t205, grpc-t207).
+
+  **Behaviour change (2026-12-25):** every method was tried again after a lost connection, so a
+  write that was done but not answered ran twice. Mark the methods that only read (a code-first
+  `@Rpc()` has no such mark yet: give the call `isIdempotent`) to keep their retries.
+
+- A connection lost during a call is a `GrpcClientNetworkError` on every driver, so the circuit
+  counts it and an idempotent call is tried again. `GrpcClientCanceledError` is only for the
+  caller's own signal, or a `CANCELLED` the server sent itself (grpc-t209 to grpc-t214).
+
+  **Behaviour change (2026-12-25):** with Connect a connection that closed came back as
+  `GrpcClientCanceledError`, one that was reset or ended by the server as the error of another
+  status; with grpc-js the latter could be an `InternalServerError`. Neither the circuit nor the
+  retry counted them.
+
 - `circuit` is one circuit per service, named after its FQN, shared with the HTTP clients of the
   service. It counts the unary and client-streaming calls that could not reach the server or timed
   out, never an answer of the service; while it is open such a call fails with `CircuitOpenError`
@@ -326,6 +366,21 @@ GrpcClient.create('stock').contract(StockApi).options({ remoteService: StockServ
 
 `@leyyo/util-remote`, `@leyyo/util-retry` and `@leyyo/util-circuit` are peer dependencies of
 `@leyyo/grpc`.
+
+## Dead connections
+
+A connection that dies without a word (a host that is gone, a dropped NAT entry) would fail every
+call until the system gives up, about 15 minutes. So a connection with running calls is pinged
+after `keepAliveMs` of silence; a ping without an answer ends it, and the next call opens another
+(grpc-t204, grpc-t206, grpc-t208). `keepAliveMs` goes on `.options(...)` of the client or on
+`.client(...)` of the provider; without it 30 s for an `internal` client and 6 minutes for an
+`external` one, since gRPC servers outside Leyyo close a connection pinged more often than every
+5 minutes (`ENHANCE_YOUR_CALM`). `0` sends no pings. How long the answer may take is the library's
+own option (`grpc.keepalive_timeout_ms`, `pingTimeoutMs`), and its own interval wins over
+`keepAliveMs`.
+
+**Behaviour change (2026-12-25):** no pings were sent before. An `internal` client of a server
+that is not Leyyo's, with calls silent for minutes, needs a `keepAliveMs` that server takes.
 
 ## Metadata values
 

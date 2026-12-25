@@ -44,6 +44,11 @@ export interface ConnectServices {
    * `@leyyo/core` (none by default); gRPC-Web on the HTTP server sets the HTTP server's answer.
    */
   readonly baggageTrustKey: ContextKey<boolean | undefined>;
+  /**
+   * The key of whether the server cut the call itself, past the drain time of its stop
+   * (`contextValues` of a universal request); the handler gets it as `isServerCut` of the call.
+   */
+  readonly serverCutKey: ContextKey<(() => boolean) | undefined>;
   /** The implementation of a route's service: each method runs the route's handler. */
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>>;
 }
@@ -58,9 +63,15 @@ const BAGGAGE_TRUST_KEY = createContextKey<boolean | undefined>(undefined, {
   description: 'leyyo.grpc.baggage-trust',
 });
 
+/** The key of whether the server cut the call itself. */
+const SERVER_CUT_KEY = createContextKey<(() => boolean) | undefined>(undefined, {
+  description: 'leyyo.grpc.server-cut',
+});
+
 class ConnectServicesImpl implements ConnectServices {
   readonly peerKey = PEER_KEY;
   readonly baggageTrustKey = BAGGAGE_TRUST_KEY;
+  readonly serverCutKey = SERVER_CUT_KEY;
 
   implement(route: GrpcServiceRoute): Partial<ServiceImpl<DescService>> {
     const implementation: Record<string, MethodHandler> = {};
@@ -156,12 +167,14 @@ function inboundOf(
   const timeoutMs = context.timeoutMs();
   const peer = context.values.get(PEER_KEY);
   const isBaggageTrusted = context.values.get(BAGGAGE_TRUST_KEY);
+  const isServerCut = context.values.get(SERVER_CUT_KEY);
   return {
     ...input,
     metadata: textOf(context.requestHeader),
     signal: context.signal,
     ...(peer === undefined ? {} : { peer }),
     ...(isBaggageTrusted === undefined ? {} : { isBaggageTrusted }),
+    ...(isServerCut === undefined ? {} : { isServerCut }),
     ...(timeoutMs === undefined ? {} : { deadline: new Date(Date.now() + timeoutMs) }),
   };
 }

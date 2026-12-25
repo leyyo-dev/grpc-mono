@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.22 (2026-12-25)
+
+grpc: deadlines, streams and errors hold; outgoing calls end with the call
+
 ## 2.0.21 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

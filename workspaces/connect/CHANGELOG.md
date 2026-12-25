@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-25)
+
+grpc: deadlines, streams and errors hold; outgoing calls end with the call
+
 ## 2.0.41 (2026-12-23)
 
 a hub attached late reads the endpoints again from the package's own registry (prd.11)

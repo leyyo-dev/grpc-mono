@@ -11,6 +11,7 @@ import {
   GrpcClientSetup,
   type GrpcCallRequest,
   type GrpcChannel,
+  type GrpcChannelOptions,
   type GrpcClientSetupOptions,
   type GrpcFailure,
   type GrpcReply,
@@ -44,11 +45,70 @@ export class ConnectClientSetup extends GrpcClientSetup<
   }
 }
 
-/** The failure of whatever a Connect call threw; one that is not a ConnectError is `UNAVAILABLE`. */
-function failureOf(thrown: unknown): GrpcFailure {
+/** The codes of Node.js for a connection that was never made. */
+const UNCONNECTED: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/** How Node.js and Connect word a refused stream. */
+const REFUSED = /^(Stream closed|http\/2 stream closed) with error code (NGHTTP2_)?REFUSED_STREAM/;
+
+/** The codes of Node.js for a connection, or a stream of it, that ended under the call. */
+const LOST: ReadonlySet<unknown> = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ERR_HTTP2_GOAWAY_SESSION',
+  'ERR_HTTP2_INVALID_STREAM',
+  'ERR_HTTP2_SESSION_ERROR',
+  'ERR_HTTP2_STREAM_CANCEL',
+  'ERR_STREAM_DESTROYED',
+]);
+
+/** How Connect words a stream that ended without an answer; Node.js ends a lost one as `CANCEL`. */
+const ENDED =
+  /^http\/2 stream closed with error code (CANCEL|NO_ERROR \(0x0\) before the response was received)/;
+
+/** Whether the error was made on this side: one the server sent carries its metadata. */
+function isLocal(error: ConnectError): boolean {
+  return [...error.metadata.keys()].length === 0;
+}
+
+/** Whether the server refused the stream: it processed nothing of the call (RFC 9113). */
+function isRefused(error: ConnectError): boolean {
+  return REFUSED.test(error.rawMessage) && isLocal(error);
+}
+
+/** The code of the Node.js error that `error` was made of. */
+function causeOf(error: ConnectError): unknown {
+  const { cause } = error;
+  return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+}
+
+/** Whether the connection was lost under the call; the server may have done it. */
+function isLost(error: ConnectError): boolean {
+  return isLocal(error) && (ENDED.test(error.rawMessage) || LOST.has(causeOf(error)));
+}
+
+/**
+ * Whether no connection was made, so the server never got the call. Connect tells a connect that
+ * ran out of time by its text only; a text that changes costs a retry, never a second write.
+ */
+function isUnconnected(error: ConnectError): boolean {
+  const code = causeOf(error);
+  return code === undefined
+    ? error.rawMessage === 'connection establishment timed out' && isLocal(error)
+    : UNCONNECTED.has(code);
+}
+
+/**
+ * The failure of whatever a Connect call threw; a refused stream, a connection lost while the
+ * caller still waited (`signal` did not abort), and what is not a ConnectError, is `UNAVAILABLE`.
+ */
+function failureOf(thrown: unknown, signal: AbortSignal | undefined): GrpcFailure {
   const error = ConnectError.from(thrown, Code.Unavailable);
+  const isStreamRefused = isRefused(error);
+  const isUnavailable = isStreamRefused || (signal?.aborted !== true && isLost(error));
   return {
-    code: error.code,
+    ...(isStreamRefused || isUnconnected(error) ? { isUnsent: true } : {}),
+    code: isUnavailable ? Code.Unavailable : error.code,
     message: error.rawMessage,
     details: error.details.flatMap((d) => ('type' in d ? [{ type: d.type, value: d.value }] : [])),
   };
@@ -138,7 +198,7 @@ class ReadStream implements GrpcStream {
       isDone = true;
     } catch (e) {
       isDone = true;
-      this.failure = failureOf(e);
+      this.failure = failureOf(e, signal);
     } finally {
       if (!isDone) {
         own.abort();
@@ -155,10 +215,18 @@ class ConnectChannel implements GrpcChannel {
   private readonly _sessions: Http2SessionManager;
   private readonly _transport: Transport;
 
-  constructor(target: string, options: ConnectClientOptions, tls?: GrpcTls | true) {
+  constructor(
+    target: string,
+    options: ConnectClientOptions,
+    tls?: GrpcTls | true,
+    keepAliveMs = 0,
+  ) {
     const baseUrl = `${tls === undefined ? 'http' : 'https'}://${target}`;
     const given = tls === true || tls === undefined ? {} : tls;
-    this._sessions = new Http2SessionManager(baseUrl, undefined, {
+    // Connect hands its ping, idle and connect options only to a session manager of its own.
+    const pings = { ...(keepAliveMs > 0 ? { pingIntervalMs: keepAliveMs } : {}), ...options };
+    this._sessions = new Http2SessionManager(baseUrl, pings, {
+      ...options.nodeOptions,
       ...(given.ca === undefined ? {} : { ca: given.ca }),
       ...(given.cert === undefined ? {} : { cert: given.cert }),
       ...(given.key === undefined ? {} : { key: given.key }),
@@ -182,7 +250,7 @@ class ConnectChannel implements GrpcChannel {
       );
       return { ok: true, message: response.message };
     } catch (e) {
-      return { ok: false, failure: failureOf(e) };
+      return { ok: false, failure: failureOf(e, request.signal) };
     }
   }
 
@@ -218,7 +286,7 @@ class ConnectChannel implements GrpcChannel {
       if (source.isFailed) {
         throw source.error;
       }
-      return { ok: false, failure: failureOf(e) };
+      return { ok: false, failure: failureOf(e, request.signal) };
     }
   }
 
@@ -285,7 +353,7 @@ export class ConnectClientProvider extends GrpcClientProvider<undefined> {
   }
 
   /** A gRPC transport of `target`: plaintext HTTP/2 without `tls`, else HTTP/2 over TLS. */
-  open(target: string, tls?: GrpcTls | true): GrpcChannel {
-    return new ConnectChannel(target, this._options, tls);
+  open(target: string, tls?: GrpcTls | true, options?: GrpcChannelOptions): GrpcChannel {
+    return new ConnectChannel(target, this._options, tls, options?.keepAliveMs);
   }
 }

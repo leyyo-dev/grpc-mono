@@ -2,6 +2,7 @@ import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import {
+  GrpcCallerGoneError,
   GrpcClientCanceledError,
   GrpcClientNetworkError,
   GrpcAudienceItems,
@@ -20,6 +21,7 @@ describe('en texts', () => {
   test('[grpc-t81] every error class has a text', () => {
     const errors = texts['leyyo.grpc.error'] ?? {};
     const classes = [
+      GrpcCallerGoneError,
       GrpcClientCanceledError,
       GrpcClientNetworkError,
       GrpcClientTimeoutError,

@@ -2,6 +2,7 @@
   "leyyo.grpc.GrpcAudience": "2.0.0",
   "leyyo.grpc.GrpcAudience#external": "2.0.0",
   "leyyo.grpc.GrpcAudience#internal": "2.0.0",
+  "leyyo.grpc.GrpcCallerGoneError": "2.0.0",
   "leyyo.grpc.GrpcClientCanceledError": "2.0.0",
   "leyyo.grpc.GrpcClientNetworkError": "2.0.0",
   "leyyo.grpc.GrpcClientTimeoutError": "2.0.0",

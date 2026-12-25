@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.62 (2026-12-25)
+
+grpc: deadlines, streams and errors hold; outgoing calls end with the call
+
 ## 2.0.60 (2026-12-24)
 
 eslint: the key of a developer warning is checked while writing (leyyo/developer-warning-key)

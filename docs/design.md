@@ -96,7 +96,15 @@ that takes calls from outside gives `.grpc({ tls: { cert, key } })`, with `ca` a
 `isClientCertRequired: true` for mutual TLS; wrong combinations are the developer error
 `leyyo.grpc.invalid-tls` ("TLS" in the README of `@leyyo/grpc`).
 
-Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none.
+Leyyo options of `.client(...)`: `timeoutMs`, the deadline of a call that gives none, and
+`keepAliveMs`, when a silent connection is pinged (30 s for an `internal` client, 6 min for an
+`external` one by default). `GrpcFailure.isUnsent` is how a driver says that the server surely never
+processed a call: only then does `retry` send a method again that is not declared idempotent.
+A driver gives a connection lost under a call as `UNAVAILABLE` without `isUnsent`, and `CANCELLED`
+only when the caller's signal aborted or the server sent that status: Node.js words a closed
+connection as a stream reset with `CANCEL`. A status the server sent is never changed, whatever its
+text. Known limit: an answer that began and then ended cleanly without a status is `INTERNAL`, as
+the drivers cannot tell a connection closed gracefully from a server that forgot the status.
 
 ## Code first
 
@@ -242,6 +250,13 @@ A call made in a handler of a gRPC call ends with it: its deadline is never late
 handler's call's (`GrpcCall.deadline`) and the handler's call's signal cancels it, so a caller
 that stopped waiting stops the calls below it too. The server keeps the deadline and the signal
 in the call's context for the client.
+
+The other outgoing calls (HTTP) take the handler's `ctx.signal`, which ends with the caller but not
+with a stop of the server (the user's decision, 2026-12-25: a deploy must not cut a payment in
+flight). The providers tell the two apart with `GrpcInbound.isServerCut`, set just before they cut
+the connections past the drain time (`forceShutdown` of grpc-js, `destroy` of the HTTP/2 sessions).
+`CallerWatch` aborts the running handler contexts itself: `follow` of the core never takes its
+listener off, so each request of a long bidi stream (`each`) would leave one (grpc-t221 to grpc-t225).
 
 A client-streaming or bidi call whose requests (`inputs`) throw is cancelled and fails with that
 error as it is, on every provider. A call the server fails while its requests still come fails with

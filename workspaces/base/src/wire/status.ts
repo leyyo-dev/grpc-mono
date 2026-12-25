@@ -26,6 +26,11 @@ export interface GrpcFailure {
   readonly code: number;
   readonly message: string;
   readonly details: readonly GrpcDetail[];
+  /**
+   * Set by the provider when the server surely never processed the call (no connection was made,
+   * the stream was refused): such a call may be sent again whatever it does.
+   */
+  readonly isUnsent?: boolean;
 }
 
 /** The `domain` of the `google.rpc.ErrorInfo` Leyyo sends. */

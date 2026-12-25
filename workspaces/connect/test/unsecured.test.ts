@@ -8,13 +8,14 @@ import {
   developerWarnings,
   provider,
   registry,
-  setFqn,
   testResets,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { GrpcClient, GrpcController, GrpcMethod, grpcServer } from '@leyyo/grpc';
 import { SuiteService } from '@leyyo/grpc/testing';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
+import { NamedGrpc } from './fixtures-app/named.grpc.ts';
+import { ProbeGrpc } from './fixtures-package/probe.grpc.ts';
 
 /** A security middleware as `@leyyo/security` tags its own: `security`. */
 const securedDef = defineCheck({
@@ -57,19 +58,6 @@ class StockGrpc {
   }
 }
 
-@GrpcController(SuiteService)
-class ProbeGrpc {
-  @GrpcMethod('sum')
-  async sum(lines: AsyncIterable<unknown>): Promise<object> {
-    let count = 0;
-    for await (const line of lines) {
-      count += line === undefined ? 0 : 1;
-    }
-    return { sku: 'ok', quantity: count };
-  }
-}
-setFqn(ProbeGrpc, 'leyyo.probe.ProbeGrpc');
-
 afterEach(async () => {
   await grpcServer.close();
   await testResets.$testRun();
@@ -79,7 +67,10 @@ afterEach(async () => {
 });
 
 /** Mounts the controllers on grpc-js under `env` and gives a client of the suite's service. */
-async function serve(env: Record<string, string>): Promise<GrpcClient<typeof SuiteService>> {
+async function serve(
+  env: Record<string, string>,
+  controllers: (new () => unknown)[] = [ShopGrpc, StockGrpc, ProbeGrpc],
+): Promise<GrpcClient<typeof SuiteService>> {
   await grpcServer.close();
   await testResets.$testRun();
   provider.$testClear('grpc-server');
@@ -88,7 +79,7 @@ async function serve(env: Record<string, string>): Promise<GrpcClient<typeof Sui
   config.load({ sources: [testTool.source(env)] });
   GrpcJsServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
   GrpcJsClientProvider.create().attach();
-  grpcServer.mount({ controllers: [ShopGrpc, StockGrpc, ProbeGrpc] });
+  grpcServer.mount({ controllers });
   const address = await grpcServer.listen();
   return (
     GrpcClient.create('suite')
@@ -159,5 +150,13 @@ describe('methods without security', () => {
     });
     testMatch.same(targets(), ['ShopGrpc.trace']);
     testMatch.like(await client.call('trace', {}), { method: 'open' });
+  });
+
+  test('[grpc-t215] a controller of the application named leyyo.* is checked too; one of a package is not', async () => {
+    const targets = warned();
+    const client = await serve({ DEPLOY_ENV: 'production' }, [NamedGrpc, ProbeGrpc]);
+    testMatch.same(targets(), ['NamedGrpc.trace']);
+    await assert.rejects(client.call('trace', {}), /Internal error/);
+    testMatch.like(await client.callClientStream('sum', none()), { sku: 'ok' });
   });
 });

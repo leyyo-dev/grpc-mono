@@ -4,6 +4,7 @@
     "external": "External"
   },
   "leyyo.grpc.error": {
+    "GrpcCallerGoneError": "The client left the call before the answer",
     "GrpcClientCanceledError": "{{path}} at {{target}} was canceled",
     "GrpcClientNetworkError": "{{path}} could not reach {{target}}",
     "GrpcClientTimeoutError": "{{path}} at {{target}} did not answer within {{timeoutMs}} ms",

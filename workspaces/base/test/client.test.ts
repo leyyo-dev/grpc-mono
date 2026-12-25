@@ -1,6 +1,7 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { create, type DescMethod, type Message } from '@bufbuild/protobuf';
+import { MethodOptions_IdempotencyLevel } from '@bufbuild/protobuf/wkt';
 import {
   asl,
   callDeadline,
@@ -281,6 +282,11 @@ describe('a client of a @RemoteService (grpc-20)', () => {
     ok: false,
     failure: { code: 14, message: 'no connection', details: [] },
   };
+  /** As a driver answers a call that never reached the server. */
+  const UNSENT: GrpcReply = {
+    ok: false,
+    failure: { code: 14, message: 'refused', details: [], isUnsent: true },
+  };
 
   test('[grpc-t191] takes the target, the time limit, the remote name and the token of its service', async () => {
     let tokens = 0;
@@ -322,14 +328,59 @@ describe('a client of a @RemoteService (grpc-20)', () => {
     assert.equal(lastMetadata()['authorization'], 'Bearer t-3');
   });
 
-  test('[grpc-t192] a unary call that could not reach the server is tried again; a timed-out one is not', async () => {
+  test('[grpc-t219] a token the server refused is told to its provider, which knows the time of the call', async () => {
+    const told: unknown[] = [];
+    let tokens = 0;
+    const token = Object.assign(
+      (call?: unknown) => {
+        told.push(call);
+        return `r-${String(++tokens)}`;
+      },
+      { refuse: (refused: string) => void told.push(refused) },
+    );
+    @RemoteService({ grpcTarget: 'stock:50052', timeoutMs: 800, token })
+    class RefusingService {}
+    const client = attached({ tls: true, remoteService: RefusingService }, 'refusing');
+    const failWith = (code: number): void => {
+      channel.reply = { ok: false, failure: { code, message: 'no', details: [] } };
+    };
+    failWith(16);
+    await client.call('getOrder', { orderId: 1n }).catch(() => undefined);
+    assert.deepEqual(told.splice(0), [{ timeoutMs: 800 }, 'r-1']);
+    await client.callClientStream('sum', broken(undefined)).catch(() => undefined);
+    // A denied permission says nothing about the token, nor does one the call brought itself.
+    failWith(7);
+    await client.call('getOrder', { orderId: 1n }).catch(() => undefined);
+    failWith(16);
+    told.length = 0;
+    await client
+      .call('getOrder', { orderId: 1n }, { metadata: { authorization: 'Bearer own' } })
+      .catch(() => undefined);
+    assert.deepEqual(told, []);
+  });
+
+  test('[grpc-t220] a plain token provider gets no argument, and a refusal fails the call as before', async () => {
+    const counts: number[] = [];
+    const token = (...args: unknown[]): string => {
+      counts.push(args.length);
+      return 'p-1';
+    };
+    @RemoteService({ grpcTarget: 'stock:50052', token })
+    class PlainService {}
+    const client = attached({ tls: true, remoteService: PlainService }, 'plain');
+    channel.reply = { ok: false, failure: { code: 16, message: 'no', details: [] } };
+    await assert.rejects(client.call('getOrder', { orderId: 1n }), GrpcClientUpstreamError);
+    assert.deepEqual(counts, [0]);
+  });
+
+  test('[grpc-t192] a unary call that never reached the server is tried again; a timed-out one is not', async () => {
     @RemoteService({ grpcTarget: 'stock:50052', retry: { times: 2, delayMs: 0 } })
     class RetriedService {}
     const client = attached({ tls: true, remoteService: RetriedService }, 'retried');
-    channel.replies = [UNAVAILABLE, UNAVAILABLE];
+    channel.replies = [UNSENT, UNSENT];
     await client.call('getOrder', { orderId: 1n });
     assert.equal(channel.requests.length, 3);
-    channel.replies = [UNAVAILABLE, UNAVAILABLE, UNAVAILABLE];
+    channel.replies = [UNSENT, UNSENT, UNSENT];
     assert.ok(
       (await testTool.rejectionOf(client.call('getOrder', { orderId: 1n }))) instanceof
         GrpcClientNetworkError,
@@ -341,6 +392,64 @@ describe('a client of a @RemoteService (grpc-20)', () => {
         GrpcClientTimeoutError,
     );
     assert.equal(channel.requests.length, 7);
+  });
+
+  test('[grpc-t203] a call whose connection was lost is tried again only when it may be done twice', async () => {
+    @RemoteService({ grpcTarget: 'stock:50052', retry: { times: 2, delayMs: 0 } })
+    class RetriedService {}
+    const config: GrpcClientConfig = { tls: true, remoteService: RetriedService };
+    const client = attached(config, 'lost');
+    channel.reply = UNAVAILABLE;
+    const sent = async (call: Promise<unknown>): Promise<number> => {
+      channel.requests.length = 0;
+      assert.ok((await testTool.rejectionOf(call)) instanceof GrpcClientNetworkError);
+      return channel.requests.length;
+    };
+    // The server may have done it: a method that declares nothing goes once.
+    assert.equal(await sent(client.call('getOrder', { orderId: 1n })), 1);
+    // The caller says it may be done twice.
+    assert.equal(await sent(client.call('getOrder', { orderId: 1n }, { isIdempotent: true })), 3);
+    // The .proto says so.
+    const { method } = SuiteService;
+    const declared = (level: MethodOptions_IdempotencyLevel): typeof SuiteService => ({
+      ...SuiteService,
+      method: { ...method, getOrder: { ...method.getOrder, idempotency: level } },
+    });
+    for (const [name, level] of [
+      ['reads', MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS],
+      ['puts', MethodOptions_IdempotencyLevel.IDEMPOTENT],
+    ] as const) {
+      const reader = GrpcClient.create(name).service(declared(level)).options(config).attach();
+      assert.equal(await sent(reader.call('getOrder', { orderId: 1n })), 3, name);
+      assert.equal(
+        await sent(reader.call('getOrder', { orderId: 1n }, { isIdempotent: false })),
+        1,
+        name,
+      );
+    }
+  });
+
+  test('[grpc-t204] a channel is opened with keepAliveMs of the client, the provider, or the default of the audience', async () => {
+    const opened = vi.spyOn(FakeClientProvider.prototype, 'open');
+    onTestFinished(() => {
+      opened.mockRestore();
+    });
+    const keepAliveOf = async (config: GrpcClientConfig, name: string): Promise<unknown> => {
+      await attached(config, name).call('getOrder', { orderId: 1n });
+      return (opened.mock.lastCall as unknown[] | undefined)?.[2];
+    };
+    testMatch.same(await keepAliveOf({ audience: 'internal' }, 'inside'), { keepAliveMs: 30_000 });
+    testMatch.same(await keepAliveOf({ audience: 'external' }, 'outside'), {
+      keepAliveMs: 360_000,
+    });
+    testMatch.same(await keepAliveOf({ keepAliveMs: 0 }, 'off'), { keepAliveMs: 0 });
+    provider.$testClear('grpc-client');
+    FakeClientProvider.create().client({ timeoutMs: 5_000, keepAliveMs: 45_000 }).attach();
+    testMatch.same(await keepAliveOf({}, 'shared'), { keepAliveMs: 45_000 });
+    assert.throws(
+      () => attached({ keepAliveMs: -1 }, 'wrong'),
+      testMatch.error({ code: 'leyyo.grpc.client.invalid-options' }),
+    );
   });
 
   test('[grpc-t193] the circuit of the service opens on calls that do not reach it, never on its answers', async () => {

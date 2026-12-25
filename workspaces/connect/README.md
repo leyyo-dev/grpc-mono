@@ -49,5 +49,8 @@ ConnectClientProvider.create().client({ timeoutMs: 5_000 }).attach();
 `.connect(...)` takes the options of Connect's Node adapter (server) or gRPC transport (client);
 `readMaxBytes` and `writeMaxBytes` are Leyyo's and overridden. `idleTimeoutMs` (Leyyo's, 300 000
 by default, `0` turns it off) closes an HTTP/2 connection without any activity for that long, so
-connections left open do not pile up; a server stream silent for longer is cut too. `@connectrpc/connect` and
+connections left open do not pile up; a server stream silent for longer is cut too. On the client,
+`pingIntervalMs`, `pingTimeoutMs`, `pingIdleConnection`, `idleConnectionTimeoutMs`,
+`connectTimeoutMs` and `nodeOptions` reach the connection (**Behaviour change (2026-12-25):** they
+were ignored before); `keepAliveMs` of `@leyyo/grpc` is the common name of the first. `@connectrpc/connect` and
 `@connectrpc/connect-node` are re-exported as `connect` and `connectNode`.

@@ -45,6 +45,8 @@ import {
   testResets,
   timeLimits,
 } from '@leyyo/core';
+import { CallerWatch, type RunningCall } from './caller-watch.ts';
+import { classOrigin } from './class-origin.ts';
 import { isIP } from 'node:net';
 import type { DescMethod, DescService, Message } from '@bufbuild/protobuf';
 import { grpcMetrics } from '../metrics.ts';
@@ -209,9 +211,16 @@ const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
  * or `@GrpcController(OrderApi)` with a code-first contract it extends, whose `@Rpc` methods it
  * overrides and whose handlers take and give DTOs. Controllers are injectable.
  */
-export const GrpcController = controllerDef.factory((service: DescService | AnyClass) =>
-  controllerDef.decorate(service),
-);
+export const GrpcController = controllerDef.factory((service: DescService | AnyClass) => {
+  const decorate = controllerDef.decorate(service);
+  const decorateFrom: typeof decorate = (value, context) => {
+    if (typeof value === 'function') {
+      classOrigin.record(value, decorateFrom);
+    }
+    decorate(value, context);
+  };
+  return decorateFrom;
+});
 
 /**
  * Serves a method of the controller's service, by its name in the generated service
@@ -392,6 +401,7 @@ class EachStream implements GrpcStream {
   private readonly _call: GrpcCall;
   private readonly _within: Within;
   private readonly _ended: (code: number) => void;
+  private readonly _caller: CallerWatch;
 
   constructor(
     served: Served,
@@ -400,7 +410,9 @@ class EachStream implements GrpcStream {
     call: GrpcCall,
     within: Within,
     ended: (code: number) => void,
+    caller: CallerWatch,
   ) {
+    this._caller = caller;
     this._served = served;
     this._method = method;
     this._inbound = inbound;
@@ -424,26 +436,35 @@ class EachStream implements GrpcStream {
           await grpcValidation.check(this._method.input, message);
         }
         const input = view === undefined ? message : view.toPlain(message);
-        // The language its middleware set lives in the fork; the failure names it.
-        const [result, locale] = await this._within(() =>
-          asl.fork('grpc', async () => {
-            const invoked = await this._served.plan.invoke(input, (ctx) => {
-              ctx.setLocal(GRPC_CALL, this._call);
-              ctx.setLocal(CALL_REQUEST, requestOf(this._call));
-            });
-            return [invoked, localeOf()] as const;
-          }),
-        );
-        if (!result.ok) {
-          this.failure = filtered(result, locale, this._served.plan);
-          return;
-        }
-        if (result.stream !== undefined) {
-          for await (const item of result.stream) {
-            yield restore(item);
+        let running: RunningCall | undefined;
+        try {
+          // The language its middleware set lives in the fork; the failure names it.
+          const [result, locale] = await this._within(() =>
+            asl.fork('grpc', async () => {
+              const invoked = await this._served.plan.invoke(input, (ctx) => {
+                running = ctx.$leyyo;
+                this._caller.follow(running);
+                ctx.setLocal(GRPC_CALL, this._call);
+                ctx.setLocal(CALL_REQUEST, requestOf(this._call));
+              });
+              return [invoked, localeOf()] as const;
+            }),
+          );
+          if (!result.ok) {
+            this.failure = filtered(result, locale, this._served.plan);
+            return;
           }
-        } else if (result.body !== undefined) {
-          yield restore(result.body);
+          if (result.stream !== undefined) {
+            for await (const item of result.stream) {
+              yield restore(item);
+            }
+          } else if (result.body !== undefined) {
+            yield restore(result.body);
+          }
+        } finally {
+          if (running !== undefined) {
+            this._caller.release(running);
+          }
         }
       }
     } catch (e) {
@@ -1105,7 +1126,9 @@ class GrpcServerImpl implements GrpcServer {
    */
   private async _handle(method: DescMethod, inbound: GrpcInbound): Promise<GrpcOutcome> {
     const started = performance.now();
+    let caller: CallerWatch | undefined;
     const handled = (code: number): void => {
+      caller?.end();
       grpcMetrics.handled(
         method.parent.typeName,
         method.name,
@@ -1152,7 +1175,8 @@ class GrpcServerImpl implements GrpcServer {
           type: TYPES[method.methodKind],
         });
         callHandler.set('source', `${method.parent.typeName}/${method.name}`);
-        const outcome = await this._run(served, method, inbound, call, path, handled);
+        caller = new CallerWatch(inbound);
+        const outcome = await this._run(served, method, inbound, call, path, handled, caller);
         if (!('stream' in outcome)) {
           const code = outcome.ok ? 0 : outcome.failure.code;
           grpcCall.set('status', code);
@@ -1171,6 +1195,7 @@ class GrpcServerImpl implements GrpcServer {
     call: GrpcCall,
     path: string,
     handled: (code: number) => void,
+    caller: CallerWatch,
   ): Promise<GrpcOutcome> {
     const served = mounted !== undefined && 'lazy' in mounted ? await this._load(mounted) : mounted;
     if (served instanceof BaseError) {
@@ -1197,7 +1222,7 @@ class GrpcServerImpl implements GrpcServer {
       const within = asl.bind((fn: () => Promise<unknown>) => fn()) as Within;
       return {
         ok: true,
-        stream: new EachStream(served, method, inbound, call, within, handled),
+        stream: new EachStream(served, method, inbound, call, within, handled, caller),
       };
     }
     // A request of a .proto (proto first, or a contract bound to its service) is checked against
@@ -1230,6 +1255,7 @@ class GrpcServerImpl implements GrpcServer {
       });
     }
     const result = await served.plan.invoke(raw, (ctx) => {
+      caller.follow(ctx.$leyyo);
       ctx.setLocal(GRPC_CALL, call);
       ctx.setLocal(CALL_REQUEST, requestOf(call));
       if (invalid !== undefined) {

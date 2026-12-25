@@ -134,6 +134,10 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     });
   }
 
+  /** Whether a stop past its drain time cut the running calls. */
+  private _isForced = false;
+  private readonly _isServerCut = (): boolean => this._isForced;
+
   /** Serves the methods of the route. */
   addService(route: GrpcServiceRoute): void {
     const definition: Record<string, MethodDefinition<Message, Message>> = {};
@@ -173,6 +177,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => {
+          this._isForced = true;
           this.native.forceShutdown();
           resolve();
         },
@@ -266,7 +271,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     input: Pick<GrpcInbound, 'message' | 'messages'>,
     callback: sendUnaryData<Message>,
   ): Promise<void> {
-    const outcome = await route.handle(method, inboundOf(call, input));
+    const outcome = await route.handle(method, inboundOf(call, input, this._isServerCut));
     if (!outcome.ok) {
       callback(endStatusOf(outcome.failure));
       return;
@@ -313,7 +318,7 @@ export class GrpcJsServerProvider extends GrpcServerProvider<Server> {
     call: ServerWritableStream<Message, Message> | ServerDuplexStream<Message, Message>,
     input: Pick<GrpcInbound, 'message' | 'messages'>,
   ): Promise<void> {
-    const inbound = inboundOf(call, input);
+    const inbound = inboundOf(call, input, this._isServerCut);
     const outcome = await route.handle(method, inbound);
     if (!outcome.ok) {
       call.emit('error', endStatusOf(outcome.failure));
@@ -376,6 +381,7 @@ function requestsOf(
 function inboundOf(
   call: AnyServerCall,
   input: Pick<GrpcInbound, 'message' | 'messages'>,
+  isServerCut: () => boolean,
 ): GrpcInbound {
   const aborted = new AbortController();
   (call as unknown as EventEmitter).once('cancelled', () => {
@@ -388,6 +394,7 @@ function inboundOf(
     metadata: textOf(call.metadata),
     peer: call.getPeer(),
     signal: aborted.signal,
+    isServerCut,
     ...(Number.isFinite(at) ? { deadline: new Date(at) } : {}),
   };
 }

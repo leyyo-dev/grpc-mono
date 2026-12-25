@@ -19,6 +19,18 @@ export interface GrpcClientOptions {
   readonly timeoutMs?: number;
   /** The thresholds of a call that gives none and whose client gives none. */
   readonly durationThreshold?: DurationThreshold;
+  /** The `keepAliveMs` of every client that gives none. */
+  readonly keepAliveMs?: number;
+}
+
+/** How a channel is opened. */
+export interface GrpcChannelOptions {
+  /**
+   * How long the connection may be silent while calls run before it is pinged, in milliseconds; a
+   * ping without an answer ends the connection, and the next call opens another. `0` or none sends
+   * no pings. The library's own option (`.grpcJs(...)`, `.connect(...)`) wins.
+   */
+  readonly keepAliveMs?: number;
 }
 
 /** Options a provider setup collects, by setup method. */
@@ -93,6 +105,7 @@ export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
   readonly area = 'grpc-client';
   readonly timeoutMs: number | undefined;
   readonly durationThreshold: DurationThreshold | undefined;
+  readonly keepAliveMs: number | undefined;
 
   /**
    * Takes the library, the name and the options every gRPC client provider shares.
@@ -102,6 +115,8 @@ export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
     super(tech, name);
     checkTimeout(options.timeoutMs);
     checkThreshold(options.durationThreshold);
+    checkKeepAlive(options.keepAliveMs);
+    this.keepAliveMs = options.keepAliveMs;
     this.timeoutMs = options.timeoutMs;
     this.durationThreshold = options.durationThreshold;
   }
@@ -110,7 +125,7 @@ export abstract class GrpcClientProvider<N = unknown> extends Provider<N> {
    * Opens a channel to `target` (`host:port`): plaintext without `tls`, TLS with the system's CAs
    * for `true`, else with the options given (checked by the client already).
    */
-  abstract open(target: string, tls?: GrpcTls | true): GrpcChannel;
+  abstract open(target: string, tls?: GrpcTls | true, options?: GrpcChannelOptions): GrpcChannel;
 }
 
 /**
@@ -127,6 +142,25 @@ export function checkTimeout(timeoutMs: number | undefined): void {
         value: timeoutMs,
         hint: 'timeoutMs is the deadline of a call in whole milliseconds above zero; 0, a negative number or a fraction cannot limit a call.',
         fix: "Give a positive integer, e.g. { timeoutMs: 5_000 }, on the call, on .options(...) of the client setup or on the provider's .client(...); leave it out to use the next level's value.",
+      },
+    );
+  }
+}
+
+/**
+ * Checks a keepalive given in code: a whole number of milliseconds, `0` for none.
+ * @throws {DeveloperError} `leyyo.grpc.client.invalid-options`.
+ */
+export function checkKeepAlive(keepAliveMs: number | undefined): void {
+  if (keepAliveMs !== undefined && (!Number.isInteger(keepAliveMs) || keepAliveMs < 0)) {
+    throw new DeveloperError(
+      'leyyo.grpc.client.invalid-options',
+      'keepAliveMs must be a whole number of milliseconds, or 0 for no pings',
+      {
+        option: 'keepAliveMs',
+        value: keepAliveMs,
+        hint: 'keepAliveMs is how long a connection with running calls may be silent before it is pinged; a negative number or a fraction is no such time.',
+        fix: "Give a whole number, e.g. { keepAliveMs: 30_000 }, on .options(...) of the client setup or on the provider's .client(...); 0 turns the pings off.",
       },
     );
   }
