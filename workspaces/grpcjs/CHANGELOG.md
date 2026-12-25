@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.23 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 2.0.22 (2026-12-25)
 
 grpc: deadlines, streams and errors hold; outgoing calls end with the call
