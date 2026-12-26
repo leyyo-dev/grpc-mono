@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.45 (2026-12-26)
+
+grpc: @Rpc idempotency writes idempotency_level; a call ends with its handler's own signal and not with a stop (grpc-t226, grpc-t227)
+
 ## 2.0.44 (2026-12-25)
 
 the check of unsecured handlers asks every class, whatever its name or its file; the exception for leyyo.* is gone

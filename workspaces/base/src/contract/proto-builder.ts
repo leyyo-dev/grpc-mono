@@ -10,7 +10,13 @@ import {
   substituteType,
   type TypeNode,
 } from '@leyyo/core';
-import { type GrpcRpc, grpcApiOf, rpcsOf, type RpcStream } from './grpc-api.ts';
+import {
+  type GrpcRpc,
+  grpcApiOf,
+  rpcsOf,
+  type RpcIdempotency,
+  type RpcStream,
+} from './grpc-api.ts';
 import { ProtoNumbering, type ProtoNumbers } from './proto-numbers.ts';
 
 /** A scalar of the `.proto`. */
@@ -80,6 +86,7 @@ interface ProtoMethodModel {
   readonly input: string;
   readonly output: string;
   readonly stream: RpcStream;
+  readonly idempotency: RpcIdempotency | undefined;
 }
 
 /** The `.proto` of a code-first contract, as a model both the printer and the descriptor read. */
@@ -185,6 +192,7 @@ class ProtoFileBuilder {
       input: this._io(this._inputOf(cls, rpc), `${cls.name}.${rpc.member}`),
       output: this._io(rpc.output, `${cls.name}.${rpc.member}`),
       stream: rpc.stream,
+      idempotency: rpc.idempotency,
     }));
     if (methods.length === 0) {
       throw setupError('leyyo.grpc.contract.no-methods', `${cls.name} has no @Rpc methods`, {

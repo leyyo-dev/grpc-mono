@@ -111,6 +111,7 @@ export {
   type GrpcApiSpec,
   type GrpcRpc,
   type RpcOptions,
+  type RpcIdempotency,
   type RpcStream,
 } from './contract/grpc-api.ts';
 export {

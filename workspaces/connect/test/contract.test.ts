@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { MethodOptions_IdempotencyLevel as Level } from '@bufbuild/protobuf/wkt';
 import {
   ValidationError,
   defineLiteral,
@@ -340,6 +341,59 @@ describe('comments of a contract', () => {
         'version: v2\nlint:\n  use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC, COMMENT_MESSAGE, COMMENT_ENUM]\n  except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]\n',
     }).path;
     assert.equal(bufLint(dir), '');
+  }, 60_000);
+});
+
+@GrpcApi('shop.v1.ShelfService', {
+  numbers: {
+    messages: {
+      StockIdDto: { numbers: { sku: 1 }, reserved: [] },
+      StockDto: { numbers: { sku: 1, left: 2 }, reserved: [] },
+    },
+    enums: {},
+  },
+})
+class ShelfApi {
+  @Rpc({ idempotency: 'no-side-effects' })
+  @Input(StockIdDto)
+  @Output(StockDto)
+  getShelf(input: StockIdDto): Promise<StockDto> {
+    return rpcContract(input);
+  }
+
+  @Rpc({ idempotency: 'idempotent' })
+  @Input(StockIdDto)
+  @Output(StockDto)
+  clearShelf(input: StockIdDto): Promise<StockDto> {
+    return rpcContract(input);
+  }
+
+  @Rpc()
+  @Input(StockIdDto)
+  @Output(StockDto)
+  takeOne(input: StockIdDto): Promise<StockDto> {
+    return rpcContract(input);
+  }
+}
+
+describe('a contract that says what may be done twice', () => {
+  test('[grpc-t226] idempotency of @Rpc is the idempotency_level of the .proto and of the service', () => {
+    const { proto, protoPath } = grpcContract.files(ShelfApi);
+    assert.ok(
+      proto.includes(
+        'rpc GetShelf(StockIdDto) returns (StockDto) {\n    option idempotency_level = NO_SIDE_EFFECTS;\n  }',
+      ),
+    );
+    assert.ok(proto.includes('option idempotency_level = IDEMPOTENT;'));
+    assert.ok(proto.includes('rpc TakeOne(StockIdDto) returns (StockDto);'));
+    const dir = vitestKit.tempFolder({ [protoPath]: proto, 'buf.yaml': 'version: v2\n' }).path;
+    execFileSync('npx', ['buf', 'build', dir], { stdio: 'pipe' });
+    // What the client asks before it calls a method again.
+    const { method } = grpcContract.viewOf(ShelfApi).service;
+    assert.deepEqual(
+      ['getShelf', 'clearShelf', 'takeOne'].map((name) => method[name]?.idempotency),
+      [Level.NO_SIDE_EFFECTS, Level.IDEMPOTENT, Level.IDEMPOTENCY_UNKNOWN],
+    );
   }, 60_000);
 });
 

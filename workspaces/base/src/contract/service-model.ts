@@ -1,3 +1,4 @@
+import { MethodOptions_IdempotencyLevel as Level } from '@bufbuild/protobuf/wkt';
 import {
   ScalarType,
   type DescEnum,
@@ -83,6 +84,12 @@ class ServiceModelImpl implements ServiceModel {
                 : m.methodKind === 'client_streaming'
                   ? 'client'
                   : 'none',
+          idempotency:
+            m.idempotency === Level.NO_SIDE_EFFECTS
+              ? 'no-side-effects'
+              : m.idempotency === Level.IDEMPOTENT
+                ? 'idempotent'
+                : undefined,
         })),
       },
       imports: [],

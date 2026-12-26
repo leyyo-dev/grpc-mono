@@ -2,6 +2,7 @@ import {
   type AnyClass,
   asl,
   callDeadline,
+  callSignal,
   attachGuard,
   BadRequestError,
   type BaseError,
@@ -173,8 +174,9 @@ export interface GrpcCallOptions {
   /** The thresholds of this call; the client's, else the provider's. */
   readonly durationThreshold?: DurationThreshold;
   /**
-   * Cancels the call; it then fails with `GrpcClientCanceledError`. Made in a handler of a gRPC
-   * call, the call is cancelled with that call too.
+   * Cancels the call; it then fails with `GrpcClientCanceledError`. A call made in a handler ends
+   * with the handler's own signal too (`callSignal` of `@leyyo/core`): its `@Timeout` passed, its
+   * caller went away, the time of its job is up.
    */
   readonly signal?: AbortSignal;
 }
@@ -720,7 +722,9 @@ export class GrpcClient<S extends DescService = DescService> {
     ].filter((ms): ms is number => ms !== undefined);
     const remainingMs = lefts.length === 0 ? undefined : Math.max(1, Math.ceil(Math.min(...lefts)));
     const effectiveMs = remainingMs === undefined ? timeoutMs : Math.min(timeoutMs, remainingMs);
-    const signals = [options.signal, inbound?.signal].filter(
+    // The signal of the handler it is made in (`@Timeout`, the caller gone, the job's time up); it
+    // does not end when a server or a worker stops, so a deploy cuts no call in flight.
+    const signals = [options.signal, callSignal.signal ?? inbound?.signal].filter(
       (s): s is AbortSignal => s !== undefined,
     );
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];

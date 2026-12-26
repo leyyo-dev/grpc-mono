@@ -5,6 +5,7 @@ import { MethodOptions_IdempotencyLevel } from '@bufbuild/protobuf/wkt';
 import {
   asl,
   callDeadline,
+  callSignal,
   BadRequestError,
   ConflictError,
   DeveloperError,
@@ -248,6 +249,23 @@ describe('the errors and the limits of a call', () => {
       assert.equal(channel.requests.at(-1)?.signal, undefined);
     },
   );
+
+  test('[grpc-t227] a call made in any handler ends with the signal of the handler', async () => {
+    const client = attached();
+    const handler = new AbortController();
+    const own = new AbortController();
+    await asl.run('queue', async () => {
+      callSignal.set(handler.signal);
+      await client.call('getOrder', { orderId: 1n });
+      await client.call('getOrder', { orderId: 1n }, { signal: own.signal });
+    });
+    const [first, second] = channel.requests.slice(-2);
+    assert.equal(first?.signal?.aborted, false);
+    assert.equal(second?.signal?.aborted, false);
+    handler.abort();
+    assert.equal(first.signal.aborted, true);
+    assert.equal(second.signal.aborted, true);
+  });
 
   test('[grpc-t190] a call made in a call with a deadline (an HTTP Request-Timeout) never passes it', async () => {
     const client = attached();

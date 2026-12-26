@@ -1,3 +1,4 @@
+import type { RpcIdempotency } from './grpc-api.ts';
 import type { ProtoFileModel, ProtoFieldModel, ProtoType } from './proto-builder.ts';
 import type { ProtoNumbers } from './proto-numbers.ts';
 
@@ -11,6 +12,12 @@ export interface ProtoPrinter {
   /** The TypeScript module of the numbers, exported as `name`. */
   numbers(numbers: ProtoNumbers, name: string, contract: string): string;
 }
+
+/** The `idempotency_level` of the `.proto`. */
+const LEVELS: Readonly<Record<RpcIdempotency, string>> = {
+  'no-side-effects': 'NO_SIDE_EFFECTS',
+  idempotent: 'IDEMPOTENT',
+};
 
 class ProtoPrinterImpl implements ProtoPrinter {
   proto(model: ProtoFileModel, contract: string): string {
@@ -29,7 +36,12 @@ class ProtoPrinterImpl implements ProtoPrinter {
       lines.push(...this._comment(m.comment, '  '));
       const input = m.stream === 'client' || m.stream === 'bidi' ? `stream ${m.input}` : m.input;
       const output = m.stream === 'server' || m.stream === 'bidi' ? `stream ${m.output}` : m.output;
-      lines.push(`  rpc ${m.name}(${input}) returns (${output});`);
+      const rpc = `  rpc ${m.name}(${input}) returns (${output})`;
+      if (m.idempotency === undefined) {
+        lines.push(`${rpc};`);
+      } else {
+        lines.push(`${rpc} {`, `    option idempotency_level = ${LEVELS[m.idempotency]};`, '  }');
+      }
     }
     lines.push('}');
     for (const message of model.messages) {

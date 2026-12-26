@@ -47,6 +47,12 @@ export interface GrpcApiSpec extends GrpcApiOptions {
 /** How the messages of a method flow: one each way, or a stream on one side or both. */
 export type RpcStream = 'none' | 'server' | 'client' | 'bidi';
 
+/**
+ * Whether a method may be done twice: `no-side-effects`, it only reads; `idempotent`, a second call
+ * changes nothing more.
+ */
+export type RpcIdempotency = 'no-side-effects' | 'idempotent';
+
 /** Options of `@Rpc`. */
 export interface RpcOptions {
   /** `server`: it answers a stream; `client`: it takes one; `bidi`: both. `none` by default. */
@@ -56,6 +62,13 @@ export interface RpcOptions {
    * own, as `each` of `@GrpcMethod`.
    */
   readonly each?: boolean;
+  /**
+   * Whether the method may be done twice, `option idempotency_level` of the `.proto`: a client
+   * with `retry` then calls it again after a lost connection. Without it a method is called again
+   * only when the server surely never processed it. A contract bound to a service of another
+   * `.proto` has what that `.proto` says.
+   */
+  readonly idempotency?: RpcIdempotency;
 }
 
 /** A method of a gRPC contract. */
@@ -65,6 +78,8 @@ export interface GrpcRpc {
   /** The method's name in the `.proto`: `GetOrder`. */
   readonly name: string;
   readonly stream: RpcStream;
+  /** Whether it may be done twice; `undefined` when the contract does not say. */
+  readonly idempotency: RpcIdempotency | undefined;
   /**
    * The input type, its message: of `@Input`, else of the first parameter of the method as
    * `leyyo gen` recorded it in `types.json` (`typeRecords.signatureOf`; the item `T` of a request
@@ -139,7 +154,10 @@ export const GrpcApi = apiDef.factory((name: string, options: GrpcApiOptions = {
   apiDef.decorate({ ...options, name }),
 );
 
-/** A method of a gRPC contract; `@Rpc({ stream: 'server' })` for a streaming one. */
+/**
+ * A method of a gRPC contract; `@Rpc({ stream: 'server' })` for a streaming one,
+ * `@Rpc({ idempotency: 'no-side-effects' })` for one that only reads.
+ */
 export const Rpc = rpcDef.factory((options: RpcOptions = {}) => rpcDef.decorate(options));
 
 /** The contract of a class (its own `@GrpcApi` or the one it extends), when it has one. */
@@ -201,6 +219,7 @@ export function rpcsOf(cls: AnyClass): readonly GrpcRpc[] {
         member,
         name: member.charAt(0).toUpperCase() + member.slice(1),
         stream,
+        idempotency: options.idempotency,
         get input() {
           return input();
         },

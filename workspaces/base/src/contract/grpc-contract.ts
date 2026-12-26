@@ -12,11 +12,12 @@ import {
   FieldDescriptorProto_Label as Label,
   FieldDescriptorProto_Type as FieldType,
   FileDescriptorProtoSchema,
+  MethodOptions_IdempotencyLevel as Level,
   file_google_protobuf_empty,
   file_google_protobuf_timestamp,
   type Timestamp,
 } from '@bufbuild/protobuf/wkt';
-import { grpcApiOf } from './grpc-api.ts';
+import { grpcApiOf, type RpcIdempotency } from './grpc-api.ts';
 import {
   EMPTY,
   protoBuilder,
@@ -86,6 +87,11 @@ const SCALARS: Readonly<Record<ProtoScalar, FieldType>> = {
   bool: FieldType.BOOL,
 };
 
+const LEVELS: Readonly<Record<RpcIdempotency, Level>> = {
+  'no-side-effects': Level.NO_SIDE_EFFECTS,
+  idempotent: Level.IDEMPOTENT,
+};
+
 type Plain = Record<string, unknown>;
 
 const isPlain = (value: unknown): value is Plain =>
@@ -135,6 +141,9 @@ class ContractView implements GrpcContractView {
             outputType: this._full(m.output),
             clientStreaming: m.stream === 'client' || m.stream === 'bidi',
             serverStreaming: m.stream === 'server' || m.stream === 'bidi',
+            ...(m.idempotency === undefined
+              ? {}
+              : { options: { idempotencyLevel: LEVELS[m.idempotency] } }),
           })),
         },
       ],
