@@ -1,6 +1,6 @@
 // The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
 // loads the Symbol.metadata polyfill the decorators below need and the call scope the calls run in.
-import './guard.ts';
+import './leyyo/guard.ts';
 import './literals.ts';
 
 // The wire: the gRPC status of errors and the messages of handlers' answers.

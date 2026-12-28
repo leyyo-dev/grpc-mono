@@ -69,8 +69,9 @@ import {
   type GrpcOutcome,
   type GrpcServiceRoute,
 } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.grpc.GrpcServer');
+const log = logger.named(FQN.of('GrpcServer'));
 
 /** The running call, for handlers and middleware: `ctx.get(GRPC_CALL)`. */
 export interface GrpcCall {
@@ -96,7 +97,7 @@ export interface GrpcCall {
  * The call of the running handler, kept in its handler context (`ctx.setLocal`), never in the
  * async local storage, which holds only the call fields (`grpcCall`).
  */
-export const GRPC_CALL = token<GrpcCall>('leyyo.grpc.Call');
+export const GRPC_CALL = token<GrpcCall>(FQN.of('Call'));
 
 /**
  * The call as `CALL_REQUEST` of `@leyyo/core`: its metadata are the headers, so `@Authenticate`
@@ -145,9 +146,9 @@ const TYPES: Readonly<Record<DescMethod['methodKind'], string>> = {
   bidi_streaming: 'bidi',
 };
 
-const controllerDef = builtin('leyyo.grpc.GrpcController', () =>
+const controllerDef = builtin(FQN.of('GrpcController'), () =>
   defineHost<DescService | AnyClass>({
-    fqn: 'leyyo.grpc.GrpcController',
+    fqn: FQN.of('GrpcController'),
     context: 'grpc',
     stereotype: 'grpc-controller',
     validate: (service) => {
@@ -181,9 +182,9 @@ interface GrpcMethodSpec extends GrpcMethodOptions {
   readonly name: string;
 }
 
-const methodDef = builtin('leyyo.grpc.GrpcMethod', () =>
+const methodDef = builtin(FQN.of('GrpcMethod'), () =>
   defineEndpoint<GrpcMethodSpec>({
-    fqn: 'leyyo.grpc.GrpcMethod',
+    fqn: FQN.of('GrpcMethod'),
     context: 'grpc',
     // Proto first: the .proto types the requests and the answers; the server decodes the messages
     // and restores the answers by their schema (common-145).

@@ -35,7 +35,7 @@ a CI runs needs it.
 
 English, JSDoc on every export, `.ts` extensions in relative imports, `import type`, full
 strictness, no `any`, standard TC39 decorators, `@leyyo/core` imported first. FQNs come from each
-package's `src/namespace.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `leyyo g fqn leyyo.grpc -w base`.
+package's `src/leyyo/namespace.ts` (`FQN.of('X')`, prefix `leyyo.grpc`), made with `leyyo g fqn leyyo.grpc -w base`.
 
 A lazy controller (`grpcServer.lazy(entry, { service, methods })`, common-1665) is declared
 through `lazyHost` of `@leyyo/core` (`handler/lazy-host.ts`), as `wsServer.lazy` of

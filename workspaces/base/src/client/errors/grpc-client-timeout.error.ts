@@ -1,5 +1,5 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** The call passed its deadline before an answer came. */
 @ErrorDef(FQN, {

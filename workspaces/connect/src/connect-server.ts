@@ -17,8 +17,9 @@ import {
 import { createContextValues, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter, type ConnectNodeAdapterOptions } from '@connectrpc/connect-node';
 import { connectServices } from './connect-services.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.grpc.ConnectServerProvider');
+const log = logger.named(FQN.of('ConnectServerProvider'));
 
 /** Options of `.connect(...)`: those of Connect's Node adapter, without the routes, and Leyyo's. */
 export interface ConnectServerOptions extends Omit<ConnectNodeAdapterOptions, 'routes'> {

@@ -28,8 +28,9 @@ import {
   type sendUnaryData,
   type UntypedServiceImplementation,
 } from '@grpc/grpc-js';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.grpc.GrpcJsServerProvider');
+const log = logger.named(FQN.of('GrpcJsServerProvider'));
 
 /** Options of `.grpcJs(...)`: the channel options of the grpc-js server. */
 export type GrpcJsServerOptions = Omit<ServerOptions, 'interceptors'>;

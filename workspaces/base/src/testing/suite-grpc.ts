@@ -36,9 +36,10 @@ import { grpcCall } from '../server/grpc-call.ctx.ts';
 import { GRPC_CALL, GrpcController, GrpcMethod } from '../server/server.ts';
 
 import { grpcTimer } from '../wire/grpc-timer.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A propagated context field, as a service declares one. */
-export const suiteTenant = defineAslRules<{ tenantId: string }>('leyyo.grpc.suite.Tenant', {
+export const suiteTenant = defineAslRules<{ tenantId: string }>(FQN.of('suite.Tenant'), {
   tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
@@ -51,7 +52,7 @@ export class OrderLockedError extends ConflictError {}
  * language policy of leyyo/core negotiates.
  */
 const languageDef = defineEnricher({
-  fqn: 'leyyo.grpc.suite.Language',
+  fqn: FQN.of('suite.Language'),
   contexts: ['grpc'],
   callback: (ctx: HandlerContext) => {
     const header = ctx.find(CALL_REQUEST)?.headers['accept-language'];

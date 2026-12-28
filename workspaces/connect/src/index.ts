@@ -1,5 +1,5 @@
 // The guard first: a second copy fails before any of its code runs.
-import './guard.ts';
+import './leyyo/guard.ts';
 
 // Connect-ES serves the controllers and sends the calls of @leyyo/grpc.
 export {

@@ -58,8 +58,9 @@ import {
   type GrpcCallRequest,
   type GrpcChannel,
 } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.grpc.GrpcClient');
+const log = logger.named(FQN.of('GrpcClient'));
 
 /** The default `keepAliveMs` of an `internal` client. */
 const INTERNAL_KEEP_ALIVE_MS = 30_000;

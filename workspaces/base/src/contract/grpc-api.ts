@@ -14,6 +14,7 @@ import {
 } from '@leyyo/core';
 import type { DescService } from '@bufbuild/protobuf';
 import type { ProtoNumbers } from './proto-numbers.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The contexts of a gRPC contract: served by a controller, called by a client. */
 const GRPC_CONTEXTS = ['grpc', 'grpc-client'];
@@ -98,9 +99,9 @@ export interface GrpcRpc {
 
 const SERVICE_NAME = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9]*$/;
 
-const apiDef = builtin('leyyo.grpc.GrpcApi', () =>
+const apiDef = builtin(FQN.of('GrpcApi'), () =>
   registry.define<GrpcApiSpec, 'class'>({
-    fqn: 'leyyo.grpc.GrpcApi',
+    fqn: FQN.of('GrpcApi'),
     targets: ['class'],
     contexts: GRPC_CONTEXTS,
     tags: ['grpc'],
@@ -132,8 +133,8 @@ const apiDef = builtin('leyyo.grpc.GrpcApi', () =>
   }),
 );
 
-const rpcDef = builtin('leyyo.grpc.Rpc', () =>
-  defineEndpoint<RpcOptions>({ fqn: 'leyyo.grpc.Rpc', context: GRPC_CONTEXTS }),
+const rpcDef = builtin(FQN.of('Rpc'), () =>
+  defineEndpoint<RpcOptions>({ fqn: FQN.of('Rpc'), context: GRPC_CONTEXTS }),
 );
 
 /**

@@ -2,5 +2,6 @@
 // their texts are under these FQNs, and they are `literal` stereotypes.
 import { defineLiteral } from '@leyyo/core';
 import { GrpcAudienceItems } from './client/grpc-audience.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(GrpcAudienceItems, 'leyyo.grpc.GrpcAudience');
+defineLiteral(GrpcAudienceItems, FQN.of('GrpcAudience'));

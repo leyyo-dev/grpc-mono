@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.65 (2026-12-28)
+
+the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on
+
 ## 2.0.64 (2026-12-26)
 
 grpc: @Rpc idempotency writes idempotency_level; a call ends with its handler's own signal and not with a stop (grpc-t226, grpc-t227)

@@ -8,6 +8,7 @@ import {
   testResets,
 } from '@leyyo/core';
 import type { GrpcFailure } from '../wire/status.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** An error to answer on gRPC, as an error filter sees it. */
 export interface GrpcErrorCase {
@@ -52,11 +53,11 @@ export interface GrpcErrorFilters {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.grpc.ErrorFilters');
+const log = logger.named(FQN.of('ErrorFilters'));
 
-const errorFilterDef = builtin('leyyo.grpc.GrpcErrorFilter', () =>
+const errorFilterDef = builtin(FQN.of('GrpcErrorFilter'), () =>
   registry.define<readonly GrpcErrorFilterFunction[]>({
-    fqn: 'leyyo.grpc.GrpcErrorFilter',
+    fqn: FQN.of('GrpcErrorFilter'),
     targets: ['class', 'method'],
     contexts: ['grpc'],
     tags: ['grpc'],

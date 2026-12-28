@@ -1,5 +1,5 @@
 // The guard first: a second copy fails before any of its code runs.
-import './guard.ts';
+import './leyyo/guard.ts';
 
 // gRPC-Web on the port of the HTTP server, for browsers.
 export { GrpcWebConfig } from './config/grpc-web.config.ts';
