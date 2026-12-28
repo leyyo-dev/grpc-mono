@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/grpc-grpcjs",
-  "version": "2.0.24",
+  "version": "2.0.25",
   "description": "The grpc-js server and client of the Leyyo platform: @grpc/grpc-js serves the controllers and sends the calls of @leyyo/grpc",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -59,12 +59,12 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/grpc": "^2.0.62"
   },
   "devDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/grpc": "*",
     "@leyyo/grpc-testing": "*"
   },

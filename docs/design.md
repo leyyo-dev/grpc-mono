@@ -361,13 +361,13 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
   from a `@Lazy()` record (common-1665, 2026-12-14). The provider must hand the whole service to
   grpc-js or Connect before it listens: the method kinds, the message schemas it decodes and
   encodes, the file descriptors of reflection; a call to a path it was not given never reaches
-  the server. A record is JSON that `leyyo gen` reads from literals, and `@GrpcController(...)`
+  the server. A record is JSON that `leyyo extract` reads from literals, and `@GrpcController(...)`
   takes an identifier (the generated `GenService`, or a contract whose messages are built from
   its DTO classes), so the record could carry at most the method names and flags, never the
   schema. Serving a path before its schema is known would need raw-byte routes in both providers
   and a fallback for unknown paths; the schema module is cheap to import (it holds no handler), so
   the application imports it and the class stays lazy. `LAZY_KINDS` of leyyo/cli-mono has no
-  `GrpcController` entry: with one, `leyyo gen` would ask for literal `@GrpcController` options,
+  `GrpcController` entry: with one, `leyyo extract` would ask for literal `@GrpcController` options,
   which cannot be written.
 
 - The `.proto` files of a service live in its `{name}-contracts`, published with the package, with
@@ -375,10 +375,10 @@ service is `SuiteService` of `proto/leyyo/grpc/suite/suite.proto`.
   leyyo rules `mon.2.2.6`-`9`).
 - The input of proto-first services is checked against its protovalidate rules
   (`MessageInvalidError`, `INVALID_ARGUMENT`).
-- A client-streaming or bidi method types its requests by the item of its stream: `leyyo gen`
+- A client-streaming or bidi method types its requests by the item of its stream: `leyyo extract`
   records `T` of an `AsyncIterable<T>`, `AsyncIterableIterator<T>` or `AsyncGenerator<T>`
   parameter as the method's input, and `compileHandler` of @leyyo/core reads a record of the whole
-  stream (written by an older `leyyo gen`) as its item, so an interface types one request as a DTO
+  stream (written by an older `leyyo extract`) as its item, so an interface types one request as a DTO
   does and no `@Input` is needed. An array parameter is not unwrapped: it is a value, not a stream.
 - Call endpoints for a hub attached late (2026-12-23, `@leyyo/core` 2.0.271; taken by the session
   that works the todo, not by the user yet): without a transport of the hub the core keeps no

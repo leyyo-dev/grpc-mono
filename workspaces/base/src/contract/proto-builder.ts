@@ -198,7 +198,7 @@ class ProtoFileBuilder {
       throw setupError('leyyo.grpc.contract.no-methods', `${cls.name} has no @Rpc methods`, {
         target: cls.name,
         hint: 'A gRPC service is its methods; a contract without @Rpc methods has nothing to serve or to write into the .proto.',
-        fix: `Mark the methods of ${cls.name} with @Rpc(), each typed by its parameter and return type (leyyo gen) or by @Input and @Output.`,
+        fix: `Mark the methods of ${cls.name} with @Rpc(), each typed by its parameter and return type (leyyo extract) or by @Input and @Output.`,
       });
     }
     return {
@@ -214,7 +214,7 @@ class ProtoFileBuilder {
 
   /**
    * The input of a method. A method with a parameter and no known type (no `@Input` and no record
-   * of `leyyo gen`) is refused: it would become `Empty` in the .proto and drop what callers send.
+   * of `leyyo extract`) is refused: it would become `Empty` in the .proto and drop what callers send.
    */
   private _inputOf(cls: AnyClass, rpc: GrpcRpc): TypeNode | undefined {
     const input = rpc.input;
@@ -226,8 +226,8 @@ class ProtoFileBuilder {
         {
           contract: this._contract,
           method: `${cls.name}.${rpc.member}`,
-          hint: 'The message of a method comes from @Input, else from the type of its parameter as leyyo gen records it in types.json; neither is there.',
-          fix: `Run leyyo gen in the package of ${cls.name} and ship src/assets/leyyo/types.json, or give the method @Input(...).`,
+          hint: 'The message of a method comes from @Input, else from the type of its parameter as leyyo extract records it in types.json; neither is there.',
+          fix: `Run leyyo extract in the package of ${cls.name} and ship src/assets/leyyo/types.json, or give the method @Input(...).`,
         },
       );
     }

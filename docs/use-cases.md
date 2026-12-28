@@ -95,7 +95,7 @@ start from classes.
 
 **What Leyyo offers.** A contract class with `@GrpcApi` and `@Rpc` methods typed with `@Input`
 and `@Output` DTOs, or by their parameter and return type alone (interfaces too, through
-`leyyo gen`). `grpcContract.files(cls, numbers)` gives the `.proto` and a numbers module,
+`leyyo extract`). `grpcContract.files(cls, numbers)` gives the `.proto` and a numbers module,
 which the package's test writes and compares (`npm run test:fix` writes them); the controller
 extends the contract.
 
@@ -134,10 +134,10 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
   `@Input` as the handler reads it, and a bad one fails the call with `ValidationError`, as a unary
   request would.
 - The messages may be plain interfaces, the ones the front end already uses: a method without
-  `@Input` / `@Output` takes its types from its signature as `leyyo gen` records it
+  `@Input` / `@Output` takes its types from its signature as `leyyo extract` records it
   (`docs/type-reflection.md` of leyyo/common-mono), as HTTP routes do, and the controller
   extending the contract finds the contract's record. The requests of a client-streaming or bidi
-  method may be interfaces too: `leyyo gen` records the item `T` of its `AsyncIterable<T>`
+  method may be interfaces too: `leyyo extract` records the item `T` of its `AsyncIterable<T>`
   parameter, and each request is checked as it is read. A parameter of no known type fails at the
   start (`leyyo.grpc.contract.untyped-input`) instead of turning into `google.protobuf.Empty` and
   dropping what callers send.
@@ -152,7 +152,7 @@ lists and maps. A contract can also stand for a service generated from another `
 
 **grpc-u24**
 
-**grpc-e152** grpc-t149, grpc-t151, grpc-t156, grpc-t157 — the messages of a method may be interfaces, the requests of a client-streaming or bidi stream too: without `@Input` / `@Output` they come from the signature `leyyo gen` records
+**grpc-e152** grpc-t149, grpc-t151, grpc-t156, grpc-t157 — the messages of a method may be interfaces, the requests of a client-streaming or bidi stream too: without `@Input` / `@Output` they come from the signature `leyyo extract` records
 
 **grpc-e153** grpc-t150 — a parameter of no known type fails at the start, never becomes `google.protobuf.Empty`
 

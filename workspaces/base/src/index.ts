@@ -76,7 +76,6 @@ export { GrpcAudienceItems, type GrpcAudience } from './client/grpc-audience.ts'
 export {
   GrpcClientProvider,
   GrpcClientSetup,
-  type DurationThreshold,
   type GrpcCallRequest,
   type GrpcChannel,
   type GrpcChannelOptions,

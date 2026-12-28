@@ -140,7 +140,7 @@ class LostApi {
   }
 }
 
-/** Writes the types.json `leyyo gen` would write for `ParcelApi`, as the application's. */
+/** Writes the types.json `leyyo extract` would write for `ParcelApi`, as the application's. */
 function recordTypes(): void {
   const integer = { type: 'leyyo.core.Integer' };
   const dir = vitestKit.tempFolder({
@@ -164,7 +164,7 @@ function recordTypes(): void {
         },
         'ifacetest.ParcelApi.ping': { output: 'void' },
         'ifacetest.ParcelApi.echo': { input: 'ifacetest.Parcel', output: 'ifacetest.Parcel' },
-        // A stream parameter recorded as its item, as `leyyo gen` records it.
+        // A stream parameter recorded as its item, as `leyyo extract` records it.
         'ifacetest.TallyApi.count': { input: 'ifacetest.Parcel', output: 'ifacetest.ParcelId' },
         'ifacetest.TallyApi.relabel': { input: 'ifacetest.Parcel', output: 'ifacetest.Parcel' },
       },
@@ -195,7 +195,7 @@ describe('messages of interfaces', () => {
     assert.ok(echo !== undefined && inheritedGet !== undefined);
     testMatch.like(get.input, { kind: 'ref', name: 'ifacetest.ParcelId' });
     testMatch.like(get.output, { kind: 'ref', name: 'ifacetest.Parcel' });
-    // The item of a stream, as `leyyo gen` records it.
+    // The item of a stream, as `leyyo extract` records it.
     testMatch.like(watch.output, { kind: 'ref', name: 'ifacetest.Parcel' });
     // No parameter is no input; a recorded void is no value.
     assert.equal(ping.input, undefined);

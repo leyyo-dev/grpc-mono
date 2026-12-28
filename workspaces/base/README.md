@@ -184,12 +184,12 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
 ```
 
 - Messages: a DTO class or a plain interface. Without `@Input` / `@Output` a method takes its
-  messages from its parameter and its return type as `leyyo gen` records them in `types.json`
+  messages from its parameter and its return type as `leyyo extract` records them in `types.json`
   (`typeRecords.signatureOf` of leyyo/core; the controller extending the contract finds the
   contract's record), read at the first use, as HTTP routes do; `@Input` / `@Output` win over the
   record. A method without a parameter, or with a `void` one, takes `google.protobuf.Empty`, and a
   `void` return gives it. A method with a parameter whose type neither `@Input` nor a record gives
-  fails with the developer error `leyyo.grpc.contract.untyped-input` (run `leyyo gen`) instead of
+  fails with the developer error `leyyo.grpc.contract.untyped-input` (run `leyyo extract`) instead of
   becoming `Empty`.
 
   ```ts
@@ -214,7 +214,7 @@ export class OrderGrpc extends OrderApi { ... } // handlers take and give DTOs
   }
   ```
 
-  A client-streaming or bidi method takes interfaces too: `leyyo gen` records the item `T` of its
+  A client-streaming or bidi method takes interfaces too: `leyyo extract` records the item `T` of its
   `AsyncIterable<T>` (`AsyncIterableIterator<T>`, `AsyncGenerator<T>`) parameter as its input, the
   type of one request, and the core reads an older record of the whole stream as its item. An array
   parameter stays an array; it is not a stream.
@@ -395,10 +395,10 @@ CR or LF as `UNAVAILABLE`, a `GrpcClientNetworkError` (502, "could not reach") w
 
 ## Slow calls
 
-`durationThreshold: { warnMs, errorMs }` grades every call of a client, as in `@leyyo/http`: on
-the provider (`.client({ durationThreshold })`), the client (`.options(...)`) or the call, the
-nearest one wins. A call over a threshold that did not fail is logged by `leyyo.grpc.GrpcClient` as
-`warn` or `error`; an error of the call (`GrpcClientTimeoutError`, the class of a status, an
+`durationLimits: { expectedMs, warnMs, errorMs }` (of `@leyyo/core`) grades every call of a client, as in `@leyyo/http`: on
+the provider (`.client({ durationLimits })`), the client (`.options(...)`) or the call, the
+nearest one wins. A call over a limit that did not fail is logged by `leyyo.grpc.GrpcClient` as
+`info`, `warn` or `error`; an error of the call (`GrpcClientTimeoutError`, the class of a status, an
 error revived from the server) carries `durationMs`, `durationKind` and the `target` under
 `$internal` of `@leyyo/core`: this service's log shows them as params, and an error a handler
 passes on never tells its caller the address it called or how long the call took (http-323). A
@@ -497,7 +497,7 @@ grpcServer.lazy('velo.reports.ReportGrpc', { service: ReportService, methods: ['
   (`leyyo.grpc.lazy-methods-mismatch`) fails the call with `INTERNAL`, logged as
   `a lazy grpc controller could not be loaded`; the next call loads again (grpc-t182, grpc-t183).
 - **`@Lazy()`.** `@Lazy() @GrpcController(...)` has no record: the schema a record would have to
-  carry is the generated service or the contract, which `leyyo gen` cannot write as JSON, so such
+  carry is the generated service or the contract, which `leyyo extract` cannot write as JSON, so such
   a class loads at start and runs as an eager one (`leyyo.core.lazy.loaded.at.start`). Declare it
   with `grpcServer.lazy` instead.
 

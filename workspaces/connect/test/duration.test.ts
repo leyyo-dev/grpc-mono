@@ -48,29 +48,29 @@ afterEach(async () => {
   provider.$testClear('grpc-client');
 });
 
-describe('duration thresholds of a client', () => {
+describe('duration limits of a client', () => {
   test('[grpc-t95] a slow call is logged by its kind; a failed one carries its duration', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({ sources: [source({ LOG_FORMAT: 'json' })] });
     ConnectServerProvider.create().grpc({ port: 0, host: '127.0.0.1' }).attach();
     ConnectClientProvider.create()
-      .client({ timeoutMs: 5_000, durationThreshold: { warnMs: 20 } })
+      .client({ timeoutMs: 5_000, durationLimits: { warnMs: 20 } })
       .attach();
     grpcServer.mount();
     const address = await grpcServer.listen();
     const suite = GrpcClient.create('suite')
       .service(SuiteService)
       .target(`127.0.0.1:${String(address?.port)}`)
-      .options({ durationThreshold: { warnMs: 50, errorMs: 400 } })
+      .options({ durationLimits: { warnMs: 50, errorMs: 400 } })
       .attach();
     // The first call opens the connection: slow, so it is not graded here. The margins are wide
     // (50 / 400 ms against calls of 100 / 450 ms), so a busy machine does not move a call's kind.
-    await suite.call('wait', { ms: 1 }, { durationThreshold: { warnMs: 10_000 } });
+    await suite.call('wait', { ms: 1 }, { durationLimits: { warnMs: 10_000 } });
     await suite.call('wait', { ms: 100 });
     await suite.call('wait', { ms: 450 });
-    // The call's own thresholds win over the client's.
-    await suite.call('wait', { ms: 100 }, { durationThreshold: { warnMs: 1_000 } });
+    // The call's own limits win over the client's.
+    await suite.call('wait', { ms: 100 }, { durationLimits: { warnMs: 1_000 } });
     const slow = out
       .map(
         (l) =>
@@ -91,13 +91,13 @@ describe('duration thresholds of a client', () => {
     assert.equal(typeof internal['durationMs'], 'number');
   });
 
-  test('[grpc-t96] a threshold that is not a positive whole number is a developer error', () => {
+  test('[grpc-t96] a duration limit that is not positive is a developer error', () => {
     assert.throws(
       () =>
         ConnectClientProvider.create()
-          .client({ durationThreshold: { warnMs: 0 } })
+          .client({ durationLimits: { warnMs: 0 } })
           .attach(),
-      testMatch.error({ code: 'leyyo.grpc.client.invalid-options' }),
+      testMatch.error({ code: 'leyyo.core.duration.invalid-limits' }),
     );
   });
 });

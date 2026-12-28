@@ -83,14 +83,14 @@ export interface GrpcRpc {
   readonly idempotency: RpcIdempotency | undefined;
   /**
    * The input type, its message: of `@Input`, else of the first parameter of the method as
-   * `leyyo gen` recorded it in `types.json` (`typeRecords.signatureOf`; the item `T` of a request
+   * `leyyo extract` recorded it in `types.json` (`typeRecords.signatureOf`; the item `T` of a request
    * stream `AsyncIterable<T>`), read at the first access, so an interface can be a message.
    * `google.protobuf.Empty` for a recorded `void` and without one (a method with no parameter).
    * @see Protocol Buffers (proto3)
    */
   readonly input: TypeNode | undefined;
   /**
-   * The output type, its message: of `@Output`, else the return type of the method as `leyyo gen`
+   * The output type, its message: of `@Output`, else the return type of the method as `leyyo extract`
    * recorded it (`Promise<T>` and a stream of `T` as `T`), read at the first access.
    * `google.protobuf.Empty` without one and for a recorded `void`.
    */
@@ -139,7 +139,7 @@ const rpcDef = builtin(FQN.of('Rpc'), () =>
 
 /**
  * A gRPC contract written in TypeScript (code first): its methods are `@Rpc`, their messages DTO
- * classes or interfaces, taken from the parameter and the return type as `leyyo gen` records them
+ * classes or interfaces, taken from the parameter and the return type as `leyyo extract` records them
  * or from `@Input` / `@Output`. The `.proto` and its numbers are generated from it
  * (`grpcContract.files(OrderApi, numbers)`). A controller serves it with
  * `@GrpcController(OrderApi)` and extends it.

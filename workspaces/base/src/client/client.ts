@@ -10,6 +10,9 @@ import {
   type CallEndpointInput,
   correlation,
   DeveloperError,
+  type DurationKind,
+  type DurationLimits,
+  durationLimits,
   httpErrorRegistry,
   Injectable,
   InternalServerError,
@@ -51,10 +54,8 @@ import { GrpcClientUpstreamError } from './errors/grpc-client-upstream.error.ts'
 import { GrpcAudienceItems, type GrpcAudience } from './grpc-audience.ts';
 import {
   checkKeepAlive,
-  checkThreshold,
   checkTimeout,
   GrpcClientProvider,
-  type DurationThreshold,
   type GrpcCallRequest,
   type GrpcChannel,
 } from './provider.ts';
@@ -136,8 +137,8 @@ export interface GrpcClientConfig {
    * output (`transport-exceptions`).
    */
   readonly insecure?: TransportInsecure;
-  /** The thresholds of every call of this client; the provider's by default. */
-  readonly durationThreshold?: DurationThreshold;
+  /** The duration limits of every call of this client; the provider's by default. */
+  readonly durationLimits?: DurationLimits;
   /**
    * The service it calls, a class of `@RemoteService` (`@leyyo/util-remote`), shared with the HTTP
    * clients of the same service (grpc-20). The client takes from it what it does not give itself:
@@ -172,8 +173,8 @@ export interface GrpcCallOptions {
    * method's `idempotency_level` says by default.
    */
   readonly isIdempotent?: boolean;
-  /** The thresholds of this call; the client's, else the provider's. */
-  readonly durationThreshold?: DurationThreshold;
+  /** The duration limits of this call; the client's, else the provider's. */
+  readonly durationLimits?: DurationLimits;
   /**
    * Cancels the call; it then fails with `GrpcClientCanceledError`. A call made in a handler ends
    * with the handler's own signal too (`callSignal` of `@leyyo/core`): its `@Timeout` passed, its
@@ -203,7 +204,7 @@ interface Prepared {
   readonly request: GrpcCallRequest;
   /** When the call started, `performance.now()`. */
   readonly startedAt: number;
-  readonly threshold: DurationThreshold | undefined;
+  readonly limits: DurationLimits | undefined;
   /** The metadata of `request`, to add the token of the service to. */
   readonly metadata: Record<string, string>;
   /** The token of the service, once the metadata carries it. */
@@ -216,10 +217,10 @@ interface Source {
   error: unknown;
 }
 
-/** How a call took: its duration and how it grades against its thresholds. */
+/** How a call took: its duration and how it grades against its duration limits. */
 interface CallDuration {
   readonly durationMs: number;
-  readonly durationKind: 'expected' | 'warn' | 'error';
+  readonly durationKind: DurationKind;
 }
 
 /** `methodKind` of protobuf-es in words, for errors. */
@@ -695,7 +696,9 @@ export class GrpcClient<S extends DescService = DescService> {
       );
     }
     checkTimeout(options.timeoutMs);
-    checkThreshold(options.durationThreshold);
+    if (options.durationLimits !== undefined) {
+      durationLimits.validate(options.durationLimits);
+    }
     checkMetadata(options.metadata);
     const sender = provider.get(GrpcClientProvider);
     const timeoutMs =
@@ -764,8 +767,7 @@ export class GrpcClient<S extends DescService = DescService> {
         ...(signal === undefined ? {} : { signal }),
       },
       startedAt: performance.now(),
-      threshold:
-        options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold,
+      limits: options.durationLimits ?? this._config.durationLimits ?? sender.durationLimits,
       metadata,
     };
   }
@@ -773,13 +775,7 @@ export class GrpcClient<S extends DescService = DescService> {
   /** How long the call took; a slow call that did not fail is logged by its kind. */
   private _durationOf(call: Prepared, isFailed: boolean): CallDuration {
     const durationMs = Math.round(performance.now() - call.startedAt);
-    const { threshold } = call;
-    const durationKind =
-      threshold?.errorMs !== undefined && durationMs >= threshold.errorMs
-        ? 'error'
-        : threshold?.warnMs !== undefined && durationMs >= threshold.warnMs
-          ? 'warn'
-          : 'expected';
+    const durationKind = durationLimits.classify(durationMs, call.limits ?? {});
     if (!isFailed && durationKind !== 'expected') {
       log[durationKind]('a grpc call was slow', {
         client: this.name,
@@ -1115,7 +1111,9 @@ export class GrpcTargetSetup<S extends DescService = DescService> {
       );
     }
     checkTimeout(config.timeoutMs);
-    checkThreshold(config.durationThreshold);
+    if (config.durationLimits !== undefined) {
+      durationLimits.validate(config.durationLimits);
+    }
     checkKeepAlive(config.keepAliveMs);
     checkMetadata(config.metadata);
     if (typeof config.tls === 'object') {

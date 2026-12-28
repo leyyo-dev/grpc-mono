@@ -6,7 +6,7 @@ import {
   builtin,
   CALL_REQUEST,
   callLanguage,
-  errorTexts,
+  errorI18n,
   type CallRequest,
   callEndpointTool,
   type CallEndpointInput,
@@ -514,7 +514,7 @@ function filtered(
  * the default ones then).
  */
 function localeOf(): string | undefined {
-  return errorTexts.source === undefined ? undefined : callLanguage.locale;
+  return errorI18n.source === undefined ? undefined : callLanguage.locale;
 }
 
 /**

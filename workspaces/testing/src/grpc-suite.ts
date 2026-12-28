@@ -2,12 +2,11 @@ import {
   asl,
   BadRequestError,
   ConflictError,
-  errorTexts,
+  errorI18n,
   ForbiddenError,
   healthChecks,
   type HealthBackend,
   languagePolicy,
-  MapErrorTextSource,
   NotImplementedError,
   provider,
   ServiceUnavailableError,
@@ -302,9 +301,10 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
     });
 
     test(`[grpc-t52] an error answers in the language the middleware set for the call`, async () => {
-      errorTexts.use(
-        new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' },
+      };
+      errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
       try {
         const failed: unknown = await client
           .call('getOrder', { orderId: 13n }, { metadata: { 'accept-language': 'tr' } })
@@ -312,14 +312,18 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
         assert.ok(failed instanceof OrderLockedError);
         assert.equal(failed.message, 'Sipariş 13 kilitli');
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
       }
     });
 
     test(`[grpc-t53] the google.rpc.LocalizedMessage names the locale the language policy accepted`, async () => {
-      errorTexts.use(
-        new MapErrorTextSource({ pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' } }),
-      );
+      const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        pt: { OrderLockedError: 'Pedido {{orderId}} bloqueado' },
+      };
+      // The fallback of a locale to its base is the source's own.
+      errorI18n.use({
+        text: (key, locale) => translations[new Intl.Locale(locale).language]?.[key],
+      });
       const method = SuiteService.method.getOrder;
       const localeOf = async (): Promise<string | undefined> => {
         const reply = await provider
@@ -343,7 +347,7 @@ export function grpcSuite(_file: number, setup: GrpcSuiteSetup): void {
         });
         assert.equal(await localeOf(), 'pt-BR');
       } finally {
-        errorTexts.$testReset();
+        errorI18n.$testReset();
         languagePolicy.$testReset();
       }
     });
