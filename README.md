@@ -18,6 +18,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Infrastructure components for communicating with gRPC services._
+
 🟩 leyyo
 🟩 monorepo
 
