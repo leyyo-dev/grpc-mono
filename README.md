@@ -32,13 +32,13 @@ providers. The design is in `docs/design.md`, the later phases in `docs/todo.md`
 
 Workspaces (each versions on its own):
 
-- `workspaces/base`: `@leyyo/grpc`, the areas, the controllers, the clients and the errors
-  (`x-be-component`).
-- `workspaces/testing`: `@leyyo/grpc-testing`, the shared provider tests on Vitest, a dev
-  dependency of tests only (`x-be-component`).
-- `workspaces/grpcjs`: `@leyyo/grpc-grpcjs`, the providers on `@grpc/grpc-js` (`x-be-component`).
-- `workspaces/connect`: `@leyyo/grpc-connect`, the providers on Connect-ES (`x-be-component`).
-- `workspaces/web`: `@leyyo/grpc-web`, gRPC-Web for browsers on the port of the HTTP server (`x-be-component`).
+| Workspace                                                                      | Package                                                                    | What it is                                                                              |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [base](https://github.com/leyyo-dev/grpc-mono/tree/main/workspaces/base)       | [`@leyyo/grpc`](https://www.npmjs.com/package/@leyyo/grpc)                 | the areas, the controllers, the clients and the errors (`x-be-component`).              |
+| [testing](https://github.com/leyyo-dev/grpc-mono/tree/main/workspaces/testing) | [`@leyyo/grpc-testing`](https://www.npmjs.com/package/@leyyo/grpc-testing) | the shared provider tests on Vitest, a dev dependency of tests only (`x-be-component`). |
+| [grpcjs](https://github.com/leyyo-dev/grpc-mono/tree/main/workspaces/grpcjs)   | [`@leyyo/grpc-grpcjs`](https://www.npmjs.com/package/@leyyo/grpc-grpcjs)   | the providers on `@grpc/grpc-js` (`x-be-component`).                                    |
+| [connect](https://github.com/leyyo-dev/grpc-mono/tree/main/workspaces/connect) | [`@leyyo/grpc-connect`](https://www.npmjs.com/package/@leyyo/grpc-connect) | the providers on Connect-ES (`x-be-component`).                                         |
+| [web](https://github.com/leyyo-dev/grpc-mono/tree/main/workspaces/web)         | [`@leyyo/grpc-web`](https://www.npmjs.com/package/@leyyo/grpc-web)         | gRPC-Web for browsers on the port of the HTTP server (`x-be-component`).                |
 
 ## Commands
 
