@@ -1,7 +1,8 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { callEndpointTool, config, hub, logger, provider, testResets } from '@leyyo/core';
-import { type RecordingTransport, testMatch, testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import {
   GrpcClient,
   type GrpcClientOptions,
@@ -15,9 +16,9 @@ import { SuiteService } from '@leyyo/grpc/testing';
 import { ConnectClientProvider, ConnectServerProvider } from '@leyyo/grpc-connect';
 import { GrpcJsClientProvider, GrpcJsServerProvider } from '@leyyo/grpc-grpcjs';
 
-/** The endpoints `transport` was sent on `channel`, as `role tech target source`. */
-function endpointsOf(transport: RecordingTransport, channel: string): string[] {
-  return transport.sent
+/** The endpoints `central` was sent on `channel`, as `role tech target source`. */
+function endpointsOf(central: MemoryHub, channel: string): string[] {
+  return central.sent
     .filter((s) => s.channel === channel)
     .map((s) => {
       const data = s.data as Record<string, string | undefined>;
@@ -79,8 +80,8 @@ for (const [tech, server, client] of pairs) {
       config.load({
         sources: [testTool.source({ LOG_SHOULD_FETCH_ON_START: 'false' })],
       });
-      const central = testTool.transport();
-      hub.use(central);
+      const central = MemoryHub.create();
+      hub.use(central.transport());
       testMatch.same(endpointsOf(central, 'grpc.endpoint-declared'), []);
       await start(server, client);
       const declared = endpointsOf(central, 'grpc.endpoint-declared');
@@ -107,8 +108,8 @@ for (const [tech, server, client] of pairs) {
     });
 
     test(`[grpc-t100] a call is observed once on both sides, metadata only`, async () => {
-      const central = testTool.transport();
-      hub.use(central);
+      const central = MemoryHub.create();
+      hub.use(central.transport());
       const suiteClient = await start(server, client);
       await suiteClient.call('getOrder', { orderId: 7n });
       await suiteClient.call('getOrder', { orderId: 8n });
@@ -117,15 +118,15 @@ for (const [tech, server, client] of pairs) {
         `server ${tech} ${SERVICE}/GetOrder -`,
       ]);
       for (const { data } of central.sent) {
-        assert.ok(!Object.keys(data).includes('count'));
-        assert.ok(!Object.keys(data).includes('durationMs'));
+        assert.ok(!Object.keys(data as object).includes('count'));
+        assert.ok(!Object.keys(data as object).includes('durationMs'));
         assert.ok(!JSON.stringify(data).includes('127.0.0.1'));
       }
     });
 
     test(`[grpc-t101] the refresh sends again only the endpoints used since the last one`, async () => {
-      const central = testTool.transport();
-      hub.use(central);
+      const central = MemoryHub.create();
+      hub.use(central.transport());
       const suiteClient = await start(server, client);
       await suiteClient.call('getOrder', { orderId: 7n });
       callEndpointTool.$testRefresh();
@@ -140,7 +141,7 @@ for (const [tech, server, client] of pairs) {
 
     test(`[grpc-t102] the remote option is the remote of the client's endpoints`, () => {
       // The endpoints are kept only while the hub has a transport for them.
-      hub.use(testTool.transport());
+      hub.use(MemoryHub.create().transport());
       client({ timeoutMs: 5_000 });
       GrpcClient.create('billing')
         .service(SuiteService)
@@ -154,7 +155,7 @@ for (const [tech, server, client] of pairs) {
 
     test(`[grpc-t103] without the option the remote is the first label of a name host`, () => {
       // The endpoints are kept only while the hub has a transport for them.
-      hub.use(testTool.transport());
+      hub.use(MemoryHub.create().transport());
       client({ timeoutMs: 5_000 });
       const cluster = GrpcClient.create('cluster')
         .service(SuiteService)
@@ -174,7 +175,7 @@ for (const [tech, server, client] of pairs) {
 
     test(`[grpc-t104] an IP address or localhost gives no remote`, () => {
       // The endpoints are kept only while the hub has a transport for them.
-      hub.use(testTool.transport());
+      hub.use(MemoryHub.create().transport());
       client({ timeoutMs: 5_000 });
       const targets = ['127.0.0.1:50052', 'localhost:50052', '[::1]:50052'];
       for (const [i, target] of targets.entries()) {
@@ -194,8 +195,8 @@ for (const [tech, server, client] of pairs) {
       const lines = logger.$testCapture();
       const suiteClient = await start(server, client);
       testMatch.same(callEndpointTool.declared, []);
-      const central = testTool.transport();
-      hub.use(central);
+      const central = MemoryHub.create();
+      hub.use(central.transport());
       const declared = endpointsOf(central, 'grpc.endpoint-declared');
       testMatch.same(
         [...declared].sort(),
@@ -220,8 +221,8 @@ for (const [tech, server, client] of pairs) {
 
     test(`[grpc-t201] the server and the pool are read once: a client attached after the hub is declared at its attach, not read again`, async () => {
       await start(server, client);
-      const central = testTool.transport();
-      hub.use(central);
+      const central = MemoryHub.create();
+      hub.use(central.transport());
       const before = endpointsOf(central, 'grpc.endpoint-declared').length;
       GrpcClient.create('billing')
         .service(SuiteService)

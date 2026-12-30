@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.48 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.47 (2026-12-28)
 
 errorI18n, Timeout and Duration of the core (common-2286); leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
